@@ -9,7 +9,7 @@ import { requireAdmin } from '../auth.js';
 import {
   NEED_TYPES, SECTORS, RELATIONSHIP_ROLES, REVIEW_DECISIONS, REJECT_REASONS, MANDATE_STATUSES, MANDATE_SCHEDULES,
   ISRAEL_CONNECTIONS, EXAMPLE_LABELS, AI_PROVIDERS, AI_TASKS, MAX_RUN_BATCH, REVIEWABLE_STATUSES, DEAL_MODELS, DEPARTMENTS, LANGUAGES,
-  TRIGGER_KINDS, ORIGINATOR_KINDS, PROPOSAL_DISMISS_REASONS, PREFERRED_CHANNELS, SERVICE_STATUSES, LIVE_TRIGGER_KINDS,
+  TRIGGER_KINDS, ORIGINATOR_KINDS, PROPOSAL_DISMISS_REASONS, PREFERRED_CHANNELS, SERVICE_STATUSES, LIVE_TRIGGER_KINDS, CLOSE_REASONS,
 } from '../constants.js';
 import { loadMandate, findVersion, createMandate, createVersion, parseVersion, CRITERIA_FIELDS } from '../research/mandates.js';
 import { findExistingCompany, normalizeUrl, normalizeName, employeeBand, revenueBand } from '../research/classification.js';
@@ -24,7 +24,7 @@ import { isAdmin, assertCanSee } from '../research/access.js';
 import { outreachPanel } from '../outreach.js';
 import { journeyFor } from '../research/journey.js';
 import { openDeal, openDefaultDeal } from '../research/deals.js';
-import { NOT_BLOCKED_SQL, findBlock } from '../research/blocked.js';
+import { NOT_BLOCKED_SQL, findBlock, blockCompany } from '../research/blocked.js';
 
 const MANDATE_FIELDS_SPEC = {
   name: { type: 'string', max: 120 },
@@ -59,6 +59,12 @@ const CRITERIA_SPEC = {
 const CREATE_MANDATE_SPEC = { code: { type: 'string', required: true, max: 12 }, ...MANDATE_FIELDS_SPEC, name: { type: 'string', required: true, max: 120 }, ...CRITERIA_SPEC };
 const VERSION_SPEC = { ...CRITERIA_SPEC, change_note: { type: 'text', required: true, max: 500 } };
 // The board's "Run agent on N companies": one research run per card, queued one after the other.
+const CLOSE_SPEC = {
+  outcome: { type: 'string', required: true, enum: ['won', 'lost'] },
+  reason: { type: 'string', enum: CLOSE_REASONS },
+  note: { type: 'text', max: 1000 },
+  dont_suggest: { type: 'bool' },
+};
 const BATCH_RESEARCH_SPEC = { opportunity_ids: { type: 'list', required: true, minItems: 1, maxItems: 100 } };
 const RUN_SPEC = { batch_size: { type: 'int', required: true, min: 1, max: MAX_RUN_BATCH }, watch_list_id: { type: 'id' } };
 const DECISION_SPEC = {
@@ -512,6 +518,45 @@ export function researchRoutes(db, { ai }) {
       agent_run: db.prepare(`SELECT id, status, error, cost_usd, candidates_found, created_at, finished_at FROM research_runs
         WHERE opportunity_id = ? ORDER BY id DESC LIMIT 1`).get(id) ?? null,
     });
+  });
+
+  /**
+   * Close a company (Tomer's requests 5, 21–24): won – it became a client – or lost with the reason (no answer, not
+   * interested, not relevant, other) and a note. Optionally the agents never suggest it again. The one way to close.
+   */
+  router.post('/opportunities/:id/close', (req, res) => {
+    const opportunity = findById(db, 'opportunities', parseId(req.params.id));
+    assertCanSee(req.user, opportunity);
+    if (opportunity.status !== 'accepted') throw conflict('Only an approved company can be closed; in review, reject it instead');
+    const values = parseBody(CLOSE_SPEC, req.body);
+    if (values.outcome === 'lost' && values.reason === null) throw badRequest('reason is required to close as lost');
+    if (values.outcome === 'won' && values.reason !== null) throw badRequest('reason is only for a lost company');
+    const now = nowIso();
+    const dealId = transaction(db, () => {
+      const id = openDefaultDeal(db, opportunity, req.user.id);
+      update(db, 'deals', id, { status: values.outcome, close_reason: values.reason, close_note: values.note, closed_at: now, last_activity_at: now });
+      recordInteraction(db, {
+        company_id: opportunity.company_id, deal_id: id, channel: 'note', direction: 'internal', user_id: req.user.id, occurred_at: now,
+        summary: `Closed: ${values.outcome}${values.reason ? ` (${values.reason})` : ''}${values.note ? ` – ${values.note}` : ''}`,
+      });
+      if (values.dont_suggest === 1) {
+        blockCompany(db, { companyId: opportunity.company_id, name: null, reason: values.note ?? values.reason, userId: req.user.id });
+      }
+      return id;
+    });
+    audit(db, req.user.id, 'company.closed', 'deals', dealId, `${values.outcome}${values.reason ? `: ${values.reason}` : ''}`);
+    res.json({ ok: true, deal_id: dealId });
+  });
+
+  /** Reopen a closed company: the deal is open again at the stage it had. */
+  router.post('/opportunities/:id/reopen', (req, res) => {
+    const opportunity = findById(db, 'opportunities', parseId(req.params.id));
+    assertCanSee(req.user, opportunity);
+    const deal = db.prepare('SELECT * FROM deals WHERE opportunity_id = ?').get(opportunity.id);
+    if (!deal || deal.status === 'open') throw conflict('This company is not closed');
+    update(db, 'deals', deal.id, { status: 'open', close_reason: null, close_note: null, closed_at: null, last_activity_at: nowIso() });
+    audit(db, req.user.id, 'company.reopened', 'deals', deal.id, null);
+    res.json({ ok: true });
   });
 
   router.post('/opportunities/:id/decision', (req, res) => {

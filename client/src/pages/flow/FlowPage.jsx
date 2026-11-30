@@ -16,7 +16,7 @@ import { usePolling } from '../research/MandatesPage.jsx';
 import { RunAgentDialog } from './RunAgentDialog.jsx';
 import { ImportListDialog } from '../research/ImportListDialog.jsx';
 import { SendToReviewDialog, useSentToast } from '../research/SendToReviewDialog.jsx';
-import { ACTION_ICONS, STAGE_ICONS, needsYou, useActionLabel, daysSince } from './journey.jsx';
+import { actionIcon, STAGE_ICONS, needsYou, useActionLabel, daysSince } from './journey.jsx';
 import { JOURNEY_STAGES } from '../../../../shared/enums.js';
 
 const CARD_CLASS = 'flow-card group block rounded-[10px] border bg-surface p-3 shadow-e1 transition-[transform,box-shadow,border-color] transition-ui hover:-translate-y-0.5 hover:shadow-e2';
@@ -53,7 +53,7 @@ function FlowCardBody({ card, showOwner }) {
   const format = useFormat();
   const actionLabel = useActionLabel();
   const { next } = card.journey;
-  const ActionIcon = ACTION_ICONS[next.kind];
+  const ActionIcon = actionIcon(next);
   const urgent = needsYou(next);
   const days = daysSince(card.journey.since);
   return (
@@ -73,6 +73,21 @@ function FlowCardBody({ card, showOwner }) {
           <span className="min-w-0 truncate">{actionLabel(next, format)}</span>
         </div>
     </>
+  );
+}
+
+/** Under "Closed": how many became clients and how many closed for each reason (Tomer's request 5). */
+function ClosedCounts({ cards }) {
+  const { t } = useI18n();
+  const counts = new Map();
+  for (const card of cards) {
+    const key = card.journey.next.outcome === 'won' ? 'won' : card.journey.next.reason ?? 'unknown';
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return (
+    <p className="mt-1 text-[12px] leading-snug text-muted">
+      {[...counts].map(([key, count]) => `${key === 'won' ? t('journeyOutcome.won') : t(`closeReason.${key}`)}: ${count}`).join(' · ')}
+    </p>
   );
 }
 
@@ -96,6 +111,7 @@ function Column({ stage, index, cards, showOwner, onRun, selection }) {
         <h2 id={headingId} className="mt-1.5 text-sm font-semibold leading-snug text-fg">{t(`journeyStage.${stage}`)}</h2>
         {cards.length > 0 && <p className="mt-0.5 text-[12px] leading-snug text-subtle">{t(`flowHint.${stage}`)}</p>}
         {waiting > 0 && <p className="mt-1 text-[12px] font-medium text-signal-fg">{t('flow.needsYou', { count: waiting })}</p>}
+        {stage === 'closed' && cards.length > 0 && <ClosedCounts cards={cards} />}
         {selection !== null && cards.length > 0 && (
           <label className="mt-1.5 flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-link">
             <input type="checkbox" className="h-3.5 w-3.5" checked={cards.every((card) => selection.has(card.id))} onChange={(event) => selection.toggle(cards.map((card) => card.id), event.target.checked)} />

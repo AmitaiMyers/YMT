@@ -172,6 +172,8 @@ CREATE TABLE IF NOT EXISTS deals (
   stage_changed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   last_activity_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   closed_at TEXT,
+  close_reason TEXT CHECK (close_reason IN ('no_answer', 'not_interested', 'not_relevant', 'other')), -- lost deals: why
+  close_note TEXT,
   opportunity_id INTEGER UNIQUE REFERENCES opportunities(id) ON DELETE SET NULL, -- research card this deal came from (stable link)
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );

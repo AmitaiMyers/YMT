@@ -11,7 +11,7 @@ const OPEN_MESSAGE = ['pending', 'approved'];
 const CLOSING_REPLIES = ['not_interested', 'opt_out'];
 // Deal stages that mean the talks moved on even when no meeting is logged (e.g. a lead imported from another tracker).
 const TALKING_STAGES = ['call', 'meeting'];
-const CLOSING_STAGES = ['proposal', 'contract'];
+const QUOTE_STAGES = ['proposal', 'contract'];
 
 function latest(rows, field) {
   return rows.reduce((best, row) => (best === null || row[field] > best[field] ? row : best), null);
@@ -44,9 +44,19 @@ export function journeyFor(db, opportunity, now = new Date()) {
   }
 
   const deal = db.prepare('SELECT * FROM deals WHERE opportunity_id = ?').get(opportunity.id) ?? null;
+  const current = openJourney(db, opportunity, deal, now);
   if (deal && deal.status !== 'open') {
-    return { stage: 'closed', since: deal.closed_at ?? deal.created_at, next: { kind: 'done', outcome: deal.status, deal_id: deal.id } };
+    // "reached": the step the work really got to before closing, so the bar does not claim replies or meetings that never were.
+    return {
+      stage: 'closed', reached: current.stage, since: deal.closed_at ?? deal.created_at,
+      next: { kind: 'done', outcome: deal.status, reason: deal.close_reason, note: deal.close_note, deal_id: deal.id },
+    };
   }
+  return current;
+}
+
+/** Where a card stands while its deal is open (also used to tell how far a closed one got). */
+function openJourney(db, opportunity, deal, now) {
   const dealId = deal ? deal.id : null;
 
   const meetings = db.prepare(`SELECT * FROM meetings WHERE status != 'cancelled'
@@ -62,7 +72,7 @@ export function journeyFor(db, opportunity, now = new Date()) {
     };
   }
 
-  if (deal && CLOSING_STAGES.includes(deal.stage)) return { stage: 'meeting', since: deal.stage_changed_at, next: { kind: 'close', deal_id: dealId } };
+  if (deal && QUOTE_STAGES.includes(deal.stage)) return { stage: 'quote', since: deal.stage_changed_at, next: { kind: 'close', deal_id: dealId } };
   if (deal && TALKING_STAGES.includes(deal.stage)) return { stage: 'meeting', since: deal.stage_changed_at, next: { kind: 'schedule', contact_id: null, deal_id: dealId } };
 
   const messages = db.prepare(`SELECT id, kind, status, contact_id, created_at, sent_at FROM approvals WHERE opportunity_id = ?

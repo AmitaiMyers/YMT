@@ -137,7 +137,9 @@ export const DATA_SOURCES = ['apollo', 'lusha'];
 
 // ---------------------------------------------------------------- Lead flow (25.11.2026)
 // The board's columns: where a research card stands, from the agent's find to the closed deal (server/src/research/journey.js).
-export const JOURNEY_STAGES = ['review', 'approved', 'message', 'waiting', 'replied', 'meeting', 'closed'];
+export const JOURNEY_STAGES = ['review', 'approved', 'message', 'waiting', 'replied', 'meeting', 'quote', 'closed'];
+// Why a company was closed without a deal (30.11.2026, Tomer's request 5): counted on the board and in the report.
+export const CLOSE_REASONS = ['no_answer', 'not_interested', 'not_relevant', 'other'];
 // The one next action of a card at its stage.
 export const JOURNEY_ACTIONS = ['decide', 'assign', 'pick_contact', 'find_route', 'draft_message', 'send', 'wait', 'followup', 'answer', 'schedule',
   'meeting_upcoming', 'summarize', 'close', 'done'];

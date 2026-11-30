@@ -145,3 +145,26 @@ test('nobody to reach → "find a way to reach them"; the company\'s general ema
   db.prepare("UPDATE companies SET general_email = 'info@quiet.example' WHERE id = ?").run(company);
   assert.equal(await nextOf(), 'pick_contact');
 });
+
+test('closing a company: won or lost with a reason; the bar shows where it really stopped; reopen', async () => {
+  const shirId = db.prepare("SELECT id FROM users WHERE username = 'shir'").get().id;
+  const company = insert(db, 'companies', { name: 'Silent Co', industry: 'x', country: 'Israel', website: 'https://silent.example' });
+  const silent = insert(db, 'opportunities', {
+    company_id: company, owner_id: shirId, relationship_role: 'client', target_country: 'India', need_type: 'market_entry_distribution', business_need: 'x',
+    evidence_source_id: insert(db, 'sources', { url: 'https://news.example/silent', kind: 'web' }), evidence_date: '2026-11-01', evidence_quote: 'q',
+    status: 'draft', flags: '[]', unknowns: '[]',
+  });
+  assert.equal((await call('shir', 'POST', `/opportunities/${silent}/close`, { outcome: 'lost', reason: 'no_answer' })).status, 409); // still in review
+  assert.equal((await call('shir', 'POST', `/opportunities/${silent}/decision`, { decision: 'accept' })).status, 200);
+  assert.equal((await call('shir', 'POST', `/opportunities/${silent}/close`, { outcome: 'lost' })).status, 400); // a reason is needed
+  const closed = await call('shir', 'POST', `/opportunities/${silent}/close`, { outcome: 'lost', reason: 'no_answer', note: 'Four touches', dont_suggest: true });
+  assert.equal(closed.status, 200, closed.data.error);
+  const journey = (await call('shir', 'GET', `/opportunities/${silent}`)).data.journey;
+  assert.deepEqual([journey.stage, journey.reached, journey.next.outcome, journey.next.reason, journey.next.note], ['closed', 'approved', 'lost', 'no_answer', 'Four touches']);
+  // On the "Don't suggest" list, yet still on the board under Closed with its reason.
+  assert.ok(db.prepare('SELECT 1 FROM blocked_companies WHERE company_id = ?').get(company));
+  assert.equal((await call('shir', 'GET', '/flow')).data.cards.find((row) => row.id === silent).journey.stage, 'closed');
+  assert.equal((await call('shir', 'POST', `/opportunities/${silent}/reopen`)).status, 200);
+  assert.equal((await call('shir', 'GET', `/opportunities/${silent}`)).data.journey.stage, 'approved');
+  assert.equal((await call('shir', 'POST', `/opportunities/${silent}/reopen`)).status, 409);
+});

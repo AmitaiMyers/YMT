@@ -66,9 +66,11 @@ const DYNAMIC_KEYS = {
   findCompanies: ['provider', 'countries', 'keywords', 'limit', 'employees_min', 'employees_max', 'list', 'list_name'],
   // Lead flow (25.11.2026)
   journeyStage: enums.JOURNEY_STAGES, flowHint: enums.JOURNEY_STAGES, flowEmpty: enums.JOURNEY_STAGES,
-  journeyAction: enums.JOURNEY_ACTIONS.filter((kind) => kind !== 'done'), journeyOutcome: ['won', 'lost'],
-  nextActionHelp: [...enums.JOURNEY_ACTIONS.filter((kind) => kind !== 'done' && kind !== 'wait'), 'done_won', 'done_lost'],
-  'journey.state': ['done', 'current', 'todo', 'lost'],
+  journeyAction: enums.JOURNEY_ACTIONS.filter((kind) => kind !== 'done'),
+  nextActionHelp: enums.JOURNEY_ACTIONS.filter((kind) => kind !== 'done' && kind !== 'wait'),
+  'journey.state': ['done', 'current', 'todo', 'lost', 'skipped'],
+  // Closing a company (30.11.2026)
+  closeReason: [...enums.CLOSE_REASONS, 'unknown'],
   'approval.sendConfirm': enums.OUTREACH_CHANNELS, 'toast.sentVia': enums.OUTREACH_CHANNELS, 'auth.hero': ['find', 'approve', 'close'],
 };
 

@@ -3,15 +3,16 @@
 
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, ArrowDown, Trophy, CircleX, ExternalLink as ExternalLinkIcon } from 'lucide-react';
+import { Check, ArrowDown, Trophy, CircleX, RotateCcw, ExternalLink as ExternalLinkIcon } from 'lucide-react';
 import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useAction } from '../../hooks/useApi.js';
-import { post, patch } from '../../api.js';
+import { post } from '../../api.js';
 import { Button, ButtonLink, ErrorBox, useToast } from '../../ui/index.js';
 import { useCounts } from '../../app/CountsProvider.jsx';
 import { useDraftFlow } from '../../components/useDraftFlow.jsx';
 import { ScheduleMeetingDialog } from '../../components/ScheduleMeetingDialog.jsx';
-import { ACTION_ICONS, needsYou, useActionLabel, daysSince } from './journey.jsx';
+import { CloseCompanyDialog } from './CloseCompanyDialog.jsx';
+import { ACTION_ICONS, actionIcon, needsYou, useActionLabel, daysSince } from './journey.jsx';
 import { JOURNEY_STAGES } from '../../../../shared/enums.js';
 
 /** Bring a section of the page into view and flash it, so the eye lands on it. */
@@ -26,7 +27,7 @@ export function focusSection(id) {
   if (target) target.focus({ preventScroll: true });
 }
 
-function Actions({ card, onChanged, openDraft, onSchedule }) {
+function Actions({ card, onChanged, openDraft, onSchedule, onCloseCompany }) {
   const { t } = useI18n();
   const toast = useToast();
   const { refresh } = useCounts();
@@ -47,12 +48,12 @@ function Actions({ card, onChanged, openDraft, onSchedule }) {
     toast({ title: t('nextAction.searchStarted') });
     onChanged();
   });
-  const close = useAction(async (status) => {
-    await patch(`/deals/${next.deal_id}`, { status });
-    toast({ title: status === 'won' ? t('nextAction.wonToast') : t('nextAction.lostToast') });
+  const reopen = useAction(async () => {
+    await post(`/opportunities/${card.id}/reopen`);
+    toast({ title: t('close.reopened') });
     onChanged();
   });
-  const error = approve.error ?? followup.error ?? close.error ?? searchAgain.error;
+  const error = approve.error ?? followup.error ?? reopen.error ?? searchAgain.error;
   const scroll = (id, label) => <Button variant="primary" icon={ArrowDown} onClick={() => focusSection(id)}>{label}</Button>;
 
   const buttons = {
@@ -83,13 +84,18 @@ function Actions({ card, onChanged, openDraft, onSchedule }) {
     schedule: <Button variant="primary" icon={ACTION_ICONS.schedule} onClick={onSchedule}>{t('nextAction.schedule')}</Button>,
     meeting_upcoming: <ButtonLink variant="secondary" to="/calendar">{t('nextAction.openCalendar')}</ButtonLink>,
     summarize: <ButtonLink variant="primary" icon={ACTION_ICONS.summarize} to={`/meetings/${next.meeting_id}/complete`}>{t('nextAction.summarize')}</ButtonLink>,
-    close: next.deal_id === null ? <ButtonLink variant="secondary" to={`/companies/${card.company.id}`}>{t('nextAction.openCompany')}</ButtonLink> : (
+    close: (
       <>
-        <Button variant="success" icon={Trophy} loading={close.busy} onClick={() => close.run('won')}>{t('nextAction.won')}</Button>
-        <Button variant={next.suggested === 'lost' ? 'danger' : 'secondary'} icon={CircleX} loading={close.busy} onClick={() => close.run('lost')}>{t('nextAction.lost')}</Button>
+        <Button variant="success" icon={Trophy} onClick={() => onCloseCompany('won')}>{t('nextAction.won')}</Button>
+        <Button variant={next.suggested === 'lost' ? 'danger' : 'secondary'} icon={CircleX} onClick={() => onCloseCompany('lost')}>{t('nextAction.lost')}</Button>
       </>
     ),
-    done: next.deal_id ? <ButtonLink variant="secondary" icon={ExternalLinkIcon} to={`/deals/${next.deal_id}`}>{t('nextAction.openDeal')}</ButtonLink> : null,
+    done: (
+      <>
+        <Button variant="secondary" icon={RotateCcw} loading={reopen.busy} onClick={() => reopen.run()}>{t('close.reopen')}</Button>
+        {next.deal_id && <ButtonLink variant="ghost" icon={ExternalLinkIcon} to={`/deals/${next.deal_id}`}>{t('nextAction.openDeal')}</ButtonLink>}
+      </>
+    ),
   };
   return (
     <>
@@ -99,22 +105,31 @@ function Actions({ card, onChanged, openDraft, onSchedule }) {
   );
 }
 
+/** What a closed card says: won, or closed without a deal with the reason and note. */
+function closedHelp(t, format, next, journey) {
+  if (next.outcome === 'won') return t('nextActionHelp.done_won');
+  const reason = next.reason ? t(`closeReason.${next.reason}`) : t('closeReason.unknown');
+  return `${t('nextActionHelp.done_lost', { reason, stage: t(`journeyStage.${journey.reached}`) })}${next.note ? ` ${next.note}` : ''}`;
+}
+
 export function NextAction({ card, canAct, onChanged }) {
   const { t } = useI18n();
   const format = useFormat();
   const actionLabel = useActionLabel();
   const flow = useDraftFlow(onChanged);
   const [scheduling, setScheduling] = useState(false);
+  const [closing, setClosing] = useState(null); // 'won' | 'lost' while the close dialog is open
   const { journey } = card;
   const { next } = journey;
-  const Icon = ACTION_ICONS[next.kind];
+  const Icon = actionIcon(next);
   const urgent = needsYou(next);
   const won = next.kind === 'done' && next.outcome === 'won';
   const help = next.kind === 'wait'
     ? (next.due_at === null ? t('nextActionHelp.waitLimit')
       : daysSince(journey.since) === 0 ? t('nextActionHelp.waitDueToday', { date: format.date(next.due_at) })
         : t('nextActionHelp.waitDue', { date: format.date(next.due_at), days: daysSince(journey.since) }))
-    : t(`nextActionHelp.${next.kind === 'done' ? `done_${next.outcome}` : next.kind}`);
+    : next.kind === 'done' ? closedHelp(t, format, next, journey)
+      : t(`nextActionHelp.${next.kind}`);
   return (
     <section
       aria-labelledby="next-action-title"
@@ -128,15 +143,16 @@ export function NextAction({ card, canAct, onChanged }) {
         <div className="min-w-0 flex-1">
           <p className="text-[12.5px] font-semibold uppercase tracking-wide text-subtle">
             {next.kind === 'done'
-              ? t('nextAction.eyebrowDone', { total: JOURNEY_STAGES.length })
+              ? t('nextAction.eyebrowDone', { date: format.date(journey.since) })
               : t('nextAction.eyebrow', { step: JOURNEY_STAGES.indexOf(journey.stage) + 1, total: JOURNEY_STAGES.length, stage: t(`journeyStage.${journey.stage}`) })}
           </p>
           <h2 id="next-action-title" className="mt-0.5 text-xl font-bold text-fg">{actionLabel(next, format)}</h2>
           <p className="mt-1 text-sm text-muted">{help}</p>
-          {canAct && <div className="mt-4"><Actions card={card} onChanged={onChanged} openDraft={flow.openDraft} onSchedule={() => setScheduling(true)} /></div>}
+          {canAct && <div className="mt-4"><Actions card={card} onChanged={onChanged} openDraft={flow.openDraft} onSchedule={() => setScheduling(true)} onCloseCompany={setClosing} /></div>}
         </div>
       </div>
       {flow.elements}
+      {closing && <CloseCompanyDialog card={card} initialOutcome={closing} onClose={() => setClosing(null)} onClosed={() => { setClosing(null); onChanged(); }} />}
       <ScheduleMeetingDialog
         open={scheduling}
         onClose={() => setScheduling(false)}

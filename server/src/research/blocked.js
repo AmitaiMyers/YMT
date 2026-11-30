@@ -5,8 +5,12 @@
 import { insert, update, findById, audit } from '../db.js';
 import { findExistingCompany, normalizeDomain, normalizeName } from './classification.js';
 
-/** SQL condition for card lists (alias `o` = opportunities): the card's company is not blocked. */
-export const NOT_BLOCKED_SQL = 'NOT EXISTS (SELECT 1 FROM blocked_companies b WHERE b.company_id = o.company_id)';
+/**
+ * SQL condition for card lists (alias `o` = opportunities): the card's company is not blocked – or its deal is closed,
+ * so a company closed with "don't suggest again" still shows under Closed with its reason.
+ */
+export const NOT_BLOCKED_SQL = `(NOT EXISTS (SELECT 1 FROM blocked_companies b WHERE b.company_id = o.company_id)
+  OR EXISTS (SELECT 1 FROM deals cd WHERE cd.opportunity_id = o.id AND cd.status != 'open'))`;
 /** SQL condition for watch-list entries (alias `e`): the listed company is not blocked by domain or name. */
 export const ENTRY_NOT_BLOCKED_SQL = `NOT EXISTS (SELECT 1 FROM blocked_companies b
   WHERE (e.domain IS NOT NULL AND b.domain = e.domain) OR b.name_key = e.name_key)`;

@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Check, SearchCheck, Clock, X, Quote, BookmarkPlus } from 'lucide-react';
+import { Check, SearchCheck, Clock, X, Quote, BookmarkPlus, CircleX } from 'lucide-react';
 import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useLoad, useAction } from '../../hooks/useApi.js';
 import { get, post } from '../../api.js';
@@ -22,7 +22,8 @@ import { NextAction } from '../flow/NextAction.jsx';
 import { FirstApproachPanel } from './ApproachPanel.jsx';
 import { usePolling } from './MandatesPage.jsx';
 import { CardAgentButton, CardAgentStatus, isAgentResearching } from './CardAgentRun.jsx';
-import { CardBlockButton, CardBlockedNotice } from './CardBlock.jsx';
+import { CardBlockedNotice } from './CardBlock.jsx';
+import { CloseCompanyDialog } from '../flow/CloseCompanyDialog.jsx';
 import { REJECT_REASONS, EXAMPLE_LABELS, CUSTOMER_TYPES } from '../../../../shared/enums.js';
 
 const DECIDABLE = ['draft', 'needs_review', 'verify', 'deferred'];
@@ -219,6 +220,7 @@ export function CardPage() {
   const { user } = useAuth();
   const { refresh } = useCounts();
   const result = useLoad(`/opportunities/${id}`);
+  const [closing, setClosing] = useState(false);
   const searching = Boolean(result.data && result.data.contact_search && ['queued', 'running'].includes(result.data.contact_search.status));
   usePolling(result, searching || Boolean(result.data && isAgentResearching(result.data)));
 
@@ -263,14 +265,17 @@ export function CardPage() {
                   <span>{card.mandate_code ? `${card.mandate_code} · ${card.owner_name ?? t('research.noOwner')}` : t('research.noMandate')}</span>
                 </span>
               )}
-              actions={canAct && card.blocked === null ? (
+              actions={canAct ? (
                 <>
-                  <CardBlockButton card={card} />
-                  <CardAgentButton card={card} onStarted={result.reload} />
+                  {card.journey && card.journey.stage !== 'closed' && card.status === 'accepted' && (
+                    <Button variant="secondary" icon={CircleX} onClick={() => setClosing(true)}>{t('close.button')}</Button>
+                  )}
+                  {card.blocked === null && <CardAgentButton card={card} onStarted={result.reload} />}
                 </>
               ) : undefined}
             />
             {card.blocked !== null && <CardBlockedNotice card={card} onChanged={result.reload} />}
+            {closing && <CloseCompanyDialog card={card} onClose={() => setClosing(false)} onClosed={() => { setClosing(false); result.reload(); }} />}
             <CardAgentStatus card={card} />
             {card.journey && (
               <div className="mb-6 space-y-5">

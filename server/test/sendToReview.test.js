@@ -242,7 +242,7 @@ test('progress columns put each card at the step it reached elsewhere', async ()
   assert.equal(waitingDeal.stage, 'outreach');
   const task = db.prepare('SELECT t.* FROM tasks t JOIN companies c ON c.id = t.company_id WHERE c.name = ?').get('Waiting Co');
   assert.deepEqual([task.description, task.due_date, task.assignee], ['סגירה (נגיעה 3)', '2026-10-06', 'Shir']);
-  assert.deepEqual(await journeyOf('Proposal Co').then((j) => [j.stage, j.next.kind]), ['meeting', 'close']);
+  assert.deepEqual(await journeyOf('Proposal Co').then((j) => [j.stage, j.next.kind]), ['quote', 'close']);
   assert.deepEqual(await journeyOf('Lost Co').then((j) => [j.stage, j.next.outcome]), ['closed', 'lost']);
   assert.equal(await journeyOf('Rejected Co 2'), null);
   assert.equal(cardOf('Rejected Co 2').decision_reason, 'other');
