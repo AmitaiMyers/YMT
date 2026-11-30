@@ -53,18 +53,16 @@ after(() => {
   rmSync(dir, { recursive: true });
 });
 
-const exportAs = (user, owner) => fetch(`${baseUrl}/exports/companies`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookies[user] }, body: JSON.stringify({ owner }),
-}).then(async (response) => ({ status: response.status, data: await response.json() }));
+const exportAs = (user, owner) => fetch(`${baseUrl}/exports/companies.csv?owner=${owner}`, { headers: { Cookie: cookies[user] } })
+  .then(async (response) => ({ status: response.status, text: await response.text(), disposition: response.headers.get('content-disposition') }));
 
 test('a member exports their own cards, rejected ones included, with the full company card', async () => {
   const saved = await exportAs('shir', 'me');
-  assert.equal(saved.status, 201, saved.data.error);
-  assert.equal(saved.data.count, 2);
-  assert.equal(path.dirname(saved.data.path), path.join(dir, 'exports'));
-  assert.match(path.basename(saved.data.path), /^ymt-companies-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.csv$/);
-
-  const text = readFileSync(saved.data.path, 'utf8');
+  assert.equal(saved.status, 200, saved.text);
+  const name = saved.disposition.match(/filename="?([^";]+)/)[1];
+  assert.match(name, /^ymt-companies-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.csv$/); // downloaded by the browser…
+  const text = readFileSync(path.join(dir, 'exports', name), 'utf8'); // …with a copy in data/exports
+  assert.equal(text.slice(1), saved.text); // the same file (fetch drops the byte-order mark when reading text)
   assert.equal(text[0], '﻿'); // Excel reads Hebrew correctly
   const [header, acme, rejected] = text.slice(1).split('\r\n');
   assert.ok(header.startsWith('Company,Website,Country,Notes,Card ID,'), header); // the watch-list import's columns first
@@ -84,6 +82,6 @@ test('only admins export everyone\'s cards', async () => {
   assert.equal((await exportAs('shir', 'all')).status, 403);
   assert.equal((await exportAs('shir', 'everyone')).status, 400);
   const all = await exportAs('tom', 'all');
-  assert.equal(all.status, 201, all.data.error);
-  assert.equal(all.data.count, 3);
+  assert.equal(all.status, 200, all.text);
+  assert.equal(all.text.split('\r\n').length, 4); // header + 3 cards
 });

@@ -151,16 +151,18 @@ function RunningAgents({ runs }) {
 }
 
 /**
- * Every company card (also rejected and deferred ones) with everything the CRM knows about it, as one CSV file in the
- * CRM's data folder (data/exports) – built on the server so nothing is left out. Its first columns are the ones the
- * watch-list import recognises, so the file also loads back as a list.
+ * Every company card (also rejected and deferred ones) with everything the CRM knows about it, as one CSV file that the
+ * browser saves in Downloads (a copy stays in the CRM's data folder) – built on the server so nothing is left out. Its
+ * first columns are the ones the import recognises, so the file also loads back.
  */
 function useExportCsv() {
   const { t } = useI18n();
   const toast = useToast();
   return useAction(async (owner) => {
-    const { path, count } = await post('/exports/companies', { owner });
-    toast({ title: t('flow.exported', { count }), body: <bdi dir="ltr" className="break-all">{path}</bdi>, duration: 12_000 });
+    const link = document.createElement('a');
+    link.href = `/api/exports/companies.csv${toQuery({ owner })}`;
+    link.click();
+    toast({ title: t('flow.exportStarted') });
   });
 }
 

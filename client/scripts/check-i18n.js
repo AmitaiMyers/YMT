@@ -19,7 +19,7 @@ const DYNAMIC_KEYS = {
   companyTab: ['overview', 'contacts', 'triggers', 'pipeline', 'meetings', 'documents', 'matches', 'sharing', 'discovery', 'research'],
   privacy: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'],
   navGroup: ['today', 'research', 'win', 'clients', 'manage'],
-  nav: ['inbox', 'today', 'approvals', 'calendar', 'flow', 'research', 'conversations', 'mandates', 'watchLists', 'researchMetrics', 'leads', 'pipeline', 'clients', 'documents', 'network', 'dashboard', 'settings'],
+  nav: ['inbox', 'today', 'outreachReport', 'approvals', 'calendar', 'flow', 'research', 'conversations', 'mandates', 'watchLists', 'researchMetrics', 'leads', 'pipeline', 'clients', 'documents', 'network', 'dashboard', 'settings'],
   theme: ['system', 'light', 'dark'],
   'leads.tab': ['search', 'triggers', 'new'],
   'clients.scope': ['clients', 'all'],

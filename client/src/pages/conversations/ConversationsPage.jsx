@@ -1,8 +1,8 @@
 // Release 4: everyone YMT approached, with what needs the owner now: replies to answer and follow-ups that are due.
 
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { MessagesSquare, Mail, RefreshCw } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { MessagesSquare, Mail, RefreshCw, Reply, Check, CircleX } from 'lucide-react';
 import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useLoad, useAction } from '../../hooks/useApi.js';
 import { post } from '../../api.js';
@@ -13,6 +13,7 @@ import { useGoogleReturn } from '../../hooks/useGoogleReturn.js';
 import { Card, Loaded, PageHeader, Tabs, Table, Badge, EmptyState, SkeletonRows, Button, ErrorBox, useToast } from '../../ui/index.js';
 import { ReplyClassBadge } from './conversationUi.jsx';
 import { CONVERSATION_VIEWS } from '../../../../shared/enums.js';
+import { CloseCompanyDialog } from '../flow/CloseCompanyDialog.jsx';
 
 /** Read-only Gmail: connect once, then the server checks every 15 minutes; "Check now" runs it at once. */
 function GmailCard() {
@@ -53,6 +54,37 @@ function GmailCard() {
   );
 }
 
+function FollowupActions({ row, onChanged }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [closing, setClosing] = useState(false);
+  const write = useAction(async () => {
+    await post(`/conversations/${row.contact_id}/followup`, { mode: 'ai' });
+    navigate(`/conversations/${row.contact_id}`);
+  });
+  const logSent = useAction(async () => {
+    await post(`/conversations/${row.contact_id}/log-sent`);
+    toast({ title: t('conversation.loggedSent', { name: row.company_name }) });
+    onChanged();
+  });
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      <Button size="sm" icon={Reply} loading={write.busy} loadingLabel={t('outreach.drafting')} onClick={() => write.run()}>{t('conversation.writeFollowup')}</Button>
+      <Button size="sm" variant="secondary" icon={Check} loading={logSent.busy} onClick={() => logSent.run()}>{t('conversation.markSent')}</Button>
+      <Button size="sm" variant="ghost" icon={CircleX} onClick={() => setClosing(true)}>{t('close.button')}</Button>
+      {(write.error || logSent.error) && <div className="w-full"><ErrorBox message={write.error ?? logSent.error} /></div>}
+      {closing && (
+        <CloseCompanyDialog
+          card={{ id: row.opportunity_id, company: { name: row.company_name } }}
+          onClose={() => setClosing(false)}
+          onClosed={() => { setClosing(false); onChanged(); }}
+        />
+      )}
+    </div>
+  );
+}
+
 export function ConversationsPage() {
   const { t } = useI18n();
   const format = useFormat();
@@ -88,6 +120,10 @@ export function ConversationsPage() {
       </div>
     ) : <span className="text-[13px] text-subtle">{t('conversation.noReply', { date: format.date(row.first_sent_at) })}</span>) },
     ...(everyone ? [{ key: 'owner', label: t('research.owner'), render: (row) => row.owner_name ?? '—' }] : []),
+    // Act right from the row (Tomer's request 28): write the follow-up, log one sent elsewhere, or close the company.
+    ...(view === 'followup_due' ? [{ key: 'actions', label: t('conversation.actions'), render: (row) => (
+      <FollowupActions row={row} onChanged={() => { result.reload(); counts.reload(); }} />
+    ) }] : []),
   ];
   return (
     <>

@@ -168,3 +168,19 @@ test('closing a company: won or lost with a reason; the bar shows where it reall
   assert.equal((await call('shir', 'GET', `/opportunities/${silent}`)).data.journey.stage, 'approved');
   assert.equal((await call('shir', 'POST', `/opportunities/${silent}/reopen`)).status, 409);
 });
+
+test('the outreach report counts companies written to, yes and no answers, the rate and the close reasons', async () => {
+  const report = (await call('shir', 'GET', '/reports/outreach')).data;
+  // Acme: written to, answered and won; Silent Co: closed for no answer without a message.
+  assert.deepEqual([report.approached, report.positive, report.won, report.close_reasons.no_answer], [1, 1, 1, 0]);
+  assert.equal(report.response_rate, 100);
+  assert.equal((await call('shir', 'GET', '/reports/outreach?owner=all')).status, 403);
+});
+
+test('a follow-up sent outside the CRM can be logged from the conversation row', async () => {
+  const dana = db.prepare("SELECT id FROM contacts WHERE full_name = 'Dana Levi'").get().id;
+  const before = db.prepare("SELECT COUNT(*) AS n FROM approvals WHERE contact_id = ? AND kind = 'approach_followup' AND status = 'sent'").get(dana).n;
+  const logged = await call('shir', 'POST', `/conversations/${dana}/log-sent`);
+  assert.equal(logged.status, 201, logged.data.error);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM approvals WHERE contact_id = ? AND kind = 'approach_followup' AND status = 'sent'").get(dana).n, before + 1);
+});

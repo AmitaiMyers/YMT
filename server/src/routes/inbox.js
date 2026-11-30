@@ -51,7 +51,7 @@ export function inboxRoutes(db) {
   // "My tasks" (Research review, 24.11.2026): open YMT tasks, plus meetings that ended without a summary and idle deals.
   // A task's assignee is free text, so "mine" means the assignee equals my display name (ignoring case).
   // Client commitments are the client's tasks, not YMT's, so they are left out.
-  const openTasks = db.prepare(`SELECT t.id, t.description, t.assignee, t.due_date, t.company_id, t.meeting_id, c.name AS company_name
+  const openTasks = db.prepare(`SELECT t.id, t.description, t.assignee, t.due_date, t.created_at, t.company_id, t.meeting_id, c.name AS company_name
     FROM tasks t LEFT JOIN companies c ON c.id = t.company_id
     WHERE t.done = 0 AND t.is_client_commitment = 0 AND (? = 'all' OR lower(trim(t.assignee)) = lower(trim(?)))
     ORDER BY t.due_date IS NULL, t.due_date, t.id`);

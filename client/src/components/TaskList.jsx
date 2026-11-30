@@ -51,7 +51,9 @@ export function TaskList({ tasks, onChanged, showCompany = false }) {
               <div dir="auto" className={done ? 'line-through' : ''}>{task.description}</div>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-subtle">
                 <span>{t('task.assignee')}: <bdi>{task.assignee}</bdi></span>
-                {task.due_date && <span className={overdue ? 'font-semibold text-danger-fg' : ''}>{t('task.due')}: {format.date(task.due_date)}</span>}
+                {task.due_date
+                  ? <span className={overdue ? 'font-semibold text-danger-fg' : ''}>{t('task.due')}: {format.date(task.due_date)}</span>
+                  : task.created_at && <span>{t('task.created', { date: format.date(task.created_at) })}</span>}
                 {task.is_client_commitment ? <Badge tone="signal">{t('task.commitment')}</Badge> : null}
                 {showCompany && task.company_id && <Link className="text-link underline" to={`/companies/${task.company_id}`}><bdi>{task.company_name}</bdi></Link>}
               </div>

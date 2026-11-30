@@ -59,6 +59,10 @@ const CRITERIA_SPEC = {
 const CREATE_MANDATE_SPEC = { code: { type: 'string', required: true, max: 12 }, ...MANDATE_FIELDS_SPEC, name: { type: 'string', required: true, max: 120 }, ...CRITERIA_SPEC };
 const VERSION_SPEC = { ...CRITERIA_SPEC, change_note: { type: 'text', required: true, max: 500 } };
 // The board's "Run agent on N companies": one research run per card, queued one after the other.
+// For the outreach report: what counts as a yes or a no from a company.
+const POSITIVE_REPLIES = ['interested', 'question', 'referral'];
+const NEGATIVE_REPLIES = ['not_interested', 'opt_out'];
+const TALKED_STAGES = ['call', 'meeting', 'proposal', 'contract'];
 const CLOSE_SPEC = {
   outcome: { type: 'string', required: true, enum: ['won', 'lost'] },
   reason: { type: 'string', enum: CLOSE_REASONS },
@@ -921,6 +925,37 @@ export function researchRoutes(db, { ai }) {
   });
 
   // ---------------------------------------------------------- metrics
+  /**
+   * The outreach report (Tomer's request 6): of the companies I wrote to, how many answered yes, how many no, the
+   * response rate, and how the closed ones ended (won, and each close reason). Counted per company, not per message.
+   */
+  router.get('/reports/outreach', (req, res) => {
+    const scope = parseOptionalEnum(req.query.owner, 'owner', ['me', 'all']) ?? 'me';
+    if (scope === 'all' && !isAdmin(req.user)) throw forbidden('Admin role required');
+    const cards = db.prepare(`SELECT o.id, o.company_id, o.status, d.status AS deal_status, d.stage AS deal_stage, d.close_reason,
+        (SELECT COUNT(*) FROM approvals a WHERE a.opportunity_id = o.id AND a.status = 'sent' AND a.kind IN ('first_approach', 'approach_followup')) AS sent
+      FROM opportunities o LEFT JOIN deals d ON d.opportunity_id = o.id
+      WHERE o.status NOT IN ('draft', 'needs_review', 'manual_assignment') ${scope === 'me' ? 'AND o.owner_id = ?' : ''}`)
+      .all(...(scope === 'me' ? [req.user.id] : []));
+    const replyClasses = db.prepare('SELECT classification FROM replies WHERE company_id = ? AND classification IS NOT NULL');
+    const report = { approached: 0, messages: 0, positive: 0, negative: 0, no_answer: 0, waiting: 0, won: 0, close_reasons: Object.fromEntries(CLOSE_REASONS.map((reason) => [reason, 0])) };
+    for (const card of cards) {
+      if (card.deal_status === 'won') report.won += 1;
+      if (card.deal_status === 'lost' && card.close_reason) report.close_reasons[card.close_reason] += 1;
+      if (card.sent === 0) continue;
+      report.approached += 1;
+      report.messages += card.sent;
+      const classes = replyClasses.all(card.company_id).map((row) => row.classification);
+      const said = (list) => classes.some((value) => list.includes(value));
+      if (said(POSITIVE_REPLIES) || card.deal_status === 'won' || TALKED_STAGES.includes(card.deal_stage)) report.positive += 1;
+      else if (said(NEGATIVE_REPLIES) || (card.deal_status === 'lost' && ['not_interested', 'not_relevant'].includes(card.close_reason))) report.negative += 1;
+      else if (card.deal_status === 'lost') report.no_answer += 1;
+      else report.waiting += 1;
+    }
+    report.response_rate = report.approached === 0 ? null : Math.round(((report.positive + report.negative) / report.approached) * 100);
+    res.json(report);
+  });
+
   router.get('/research/metrics', (req, res) => {
     const range = dateRange(req.query);
     const decisions = db.prepare(`SELECT o.mandate_id,

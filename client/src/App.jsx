@@ -32,6 +32,7 @@ const MandatesPage = lazy(() => import('./pages/research/MandatesPage.jsx').then
 const MandatePage = lazy(() => import('./pages/research/MandatePage.jsx').then((module) => ({ default: module.MandatePage })));
 const WatchListsPage = lazy(() => import('./pages/research/WatchListsPage.jsx').then((module) => ({ default: module.WatchListsPage })));
 const TodayPage = lazy(() => import('./pages/flow/TodayPage.jsx').then((module) => ({ default: module.TodayPage })));
+const OutreachReportPage = lazy(() => import('./pages/flow/OutreachReportPage.jsx').then((module) => ({ default: module.OutreachReportPage })));
 const WatchListPage = lazy(() => import('./pages/research/WatchListsPage.jsx').then((module) => ({ default: module.WatchListPage })));
 const BlockedCompaniesPage = lazy(() => import('./pages/research/BlockedCompaniesPage.jsx').then((module) => ({ default: module.BlockedCompaniesPage })));
 const ConversationsPage = lazy(() => import('./pages/conversations/ConversationsPage.jsx').then((module) => ({ default: module.ConversationsPage })));
@@ -63,6 +64,7 @@ function StaffApp() {
           <Route element={<AppShell />}>
             <Route index element={<Gated feature="inbox" fallback="/today"><InboxPage /></Gated>} />
             <Route path="today" element={<TodayPage />} />
+            <Route path="reports/outreach" element={<OutreachReportPage />} />
             <Route path="flow" element={<FlowPage />} />
             <Route path="approvals" element={<ApprovalsPage />} />
             <Route path="calendar" element={<CalendarPage />} />

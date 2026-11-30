@@ -4,11 +4,11 @@
 
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { NotebookPen, Hourglass } from 'lucide-react';
+import { NotebookPen, Hourglass, Archive, CheckCheck } from 'lucide-react';
 import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
-import { useLoad } from '../../hooks/useApi.js';
-import { toQuery } from '../../api.js';
-import { Card, Loaded, SkeletonRows, Button } from '../../ui/index.js';
+import { useLoad, useAction } from '../../hooks/useApi.js';
+import { toQuery, post } from '../../api.js';
+import { Card, Loaded, SkeletonRows, Button, ErrorBox, useToast } from '../../ui/index.js';
 import { TaskList } from '../../components/TaskList.jsx';
 
 function Section({ icon: Icon, title, children }) {
@@ -19,15 +19,26 @@ function Section({ icon: Icon, title, children }) {
   );
 }
 
+// A task with no date, created more than two weeks ago, is "old": shown apart, not as new work (Tomer's request 13).
+const OLD_AFTER_DAYS = 14;
+const isOld = (task, now) => task.due_date === null && Date.parse(task.created_at) < now - OLD_AFTER_DAYS * 86_400_000;
+
 export function MyTasks({ onChanged }) {
   const { t } = useI18n();
   const format = useFormat();
   const [scope, setScope] = useState('me');
   const result = useLoad(`/my-work${toQuery({ scope })}`);
+  const toast = useToast();
   const reload = () => {
     result.reload();
     onChanged();
   };
+  const closeOld = useAction(async (tasks) => {
+    const { done } = await post('/tasks/done', { task_ids: tasks.map((task) => String(task.id)) });
+    toast({ title: t('myTasks.oldClosed', { count: done }) });
+    reload();
+  });
+  const now = Date.now();
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -44,8 +55,24 @@ export function MyTasks({ onChanged }) {
         {(work) => (
           <>
             <Card title={t('myTasks.tasks')}>
-              <TaskList tasks={work.tasks} onChanged={reload} showCompany />
+              <TaskList tasks={work.tasks.filter((task) => !isOld(task, now))} onChanged={reload} showCompany />
             </Card>
+            {work.tasks.some((task) => isOld(task, now)) && (
+              <details className="rounded-[10px] border border-line bg-surface shadow-e1">
+                <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-semibold text-muted">
+                  <Archive aria-hidden="true" size={17} />{t('myTasks.old', { count: work.tasks.filter((task) => isOld(task, now)).length, days: OLD_AFTER_DAYS })}
+                </summary>
+                <div className="border-t border-line px-4 pb-3">
+                  <div className="py-3">
+                    <Button variant="secondary" size="sm" icon={CheckCheck} loading={closeOld.busy} onClick={() => closeOld.run(work.tasks.filter((task) => isOld(task, now)))}>
+                      {t('myTasks.closeAllOld')}
+                    </Button>
+                    {closeOld.error && <ErrorBox message={closeOld.error} />}
+                  </div>
+                  <TaskList tasks={work.tasks.filter((task) => isOld(task, now))} onChanged={reload} showCompany />
+                </div>
+              </details>
+            )}
             {work.meetings_to_summarize.length > 0 && (
               <Section icon={NotebookPen} title={t('myTasks.meetings')}>
                 <ul className="divide-y divide-line text-sm">

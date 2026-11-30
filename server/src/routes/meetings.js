@@ -323,6 +323,17 @@ export function meetingRoutes(db, { google, ai }) {
     res.status(201).json({ id: insert(db, 'tasks', { ...values, is_client_commitment: values.is_client_commitment ?? 0 }) });
   });
 
+  /** Mark several tasks done at once (Tomer's request 13: old tasks no longer closed one by one). */
+  router.post('/tasks/done', (req, res) => {
+    const { task_ids: ids } = parseBody({ task_ids: { type: 'list', required: true, minItems: 1, maxItems: 500 } }, req.body);
+    const taskIds = ids.map((id) => {
+      if (!/^[1-9]\d*$/.test(id)) throw badRequest('task_ids must be task ids');
+      return findById(db, 'tasks', Number(id)).id;
+    });
+    transaction(db, () => { for (const id of taskIds) update(db, 'tasks', id, { done: 1 }); });
+    res.json({ done: taskIds.length });
+  });
+
   router.patch('/tasks/:id', (req, res) => {
     update(db, 'tasks', parseId(req.params.id), parseBody({ ...TASK_SPEC, done: { type: 'bool' } }, req.body, { partial: true }));
     res.json({ ok: true });

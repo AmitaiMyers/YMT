@@ -54,6 +54,9 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
+    // Always this address (Tomer's question 4): if 5173 is taken the CRM is already running – use that window.
+    strictPort: true,
+    open: true, // the browser opens on the CRM by itself
     proxy: { '/api': 'http://localhost:3001' },
   },
 });

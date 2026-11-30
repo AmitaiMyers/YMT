@@ -90,22 +90,24 @@ export function settingsRoutes(db, { dbPath, hostingLocation, googleEnabled, aiP
   }
 
   /**
-   * The full company export (every research card with everything known about it, see research/exportCards.js), saved
-   * in DATA_DIR/exports next to the database so it stays with YMT's data. A UTF-8 byte-order mark is added so Excel
-   * shows Hebrew correctly. Members export their own cards; admins can export everyone's.
+   * The full company export (every research card with everything known about it, see research/exportCards.js) as a
+   * download, with a copy in DATA_DIR/exports next to the database. A UTF-8 byte-order mark is added so Excel shows
+   * Hebrew correctly. Members export their own cards; admins can export everyone's.
    */
-  router.post('/exports/companies', (req, res) => {
+  router.get('/exports/companies.csv', (req, res) => {
     if (dbPath === ':memory:') throw badRequest('Exports need a database file (DATA_DIR)');
-    const { owner } = parseBody(EXPORT_COMPANIES_SPEC, req.body);
+    const { owner } = parseBody(EXPORT_COMPANIES_SPEC, { owner: req.query.owner });
     if (owner === 'all' && req.user.role !== 'admin') throw forbidden('Admin role required');
-    const { csv, count: rows } = exportCardsCsv(db, { ownerId: owner === 'all' ? null : req.user.id });
+    const { csv } = exportCardsCsv(db, { ownerId: owner === 'all' ? null : req.user.id });
     const exportDir = path.join(path.dirname(dbPath), 'exports');
     mkdirSync(exportDir, { recursive: true });
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
-    const exportPath = path.join(exportDir, `ymt-companies-${stamp}.csv`);
-    writeFileSync(exportPath, `\uFEFF${csv}`, 'utf8');
+    const name = `ymt-companies-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.csv`;
+    const exportPath = path.join(exportDir, name);
+    const content = `\uFEFF${csv}`;
+    writeFileSync(exportPath, content, 'utf8'); // a copy stays with YMT's data
     audit(db, req.user.id, 'export.saved', 'settings', null, exportPath);
-    res.status(201).json({ path: exportPath, count: rows });
+    // The browser saves it in Downloads (Tomer's question 6).
+    res.attachment(name).type('text/csv; charset=utf-8').send(content);
   });
 
   router.post('/settings/backup', requireAdmin, (req, res) => {

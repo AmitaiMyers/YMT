@@ -100,6 +100,26 @@ export function conversationRoutes(db, { ai, google }) {
     res.status(201).json({ id });
   });
 
+  /**
+   * A follow-up sent outside the CRM (e.g. a phone call's email from Outlook): logged as sent on the first approach's
+   * channel, so the follow-up count moves on (Tomer's request 28). Nothing is sent from here.
+   */
+  router.post('/conversations/:contactId/log-sent', (req, res) => {
+    const contactId = parseId(req.params.contactId);
+    assertConversation(req, contactId);
+    const first = firstApproachOf(db, contactId);
+    const contact = findById(db, 'contacts', contactId);
+    const now = nowIso();
+    const id = insert(db, 'approvals', {
+      kind: 'approach_followup', channel: first.channel, opportunity_id: first.opportunity_id, company_id: first.company_id, deal_id: first.deal_id,
+      contact_id: contactId, language: contact.preferred_language,
+      content: contact.preferred_language === 'he' ? 'פנייה חוזרת שנשלחה מחוץ למערכת; נרשמה ידנית.' : 'Follow-up sent outside the CRM; logged by hand.',
+      status: 'sent', created_by: req.user.id, reviewed_by: req.user.id, reviewed_at: now, sent_by: req.user.id, sent_at: now,
+    });
+    audit(db, req.user.id, 'conversation.followup_logged', 'approvals', id, null);
+    res.status(201).json({ id });
+  });
+
   /** Check my Gmail for replies now (the server also checks every 15 minutes). */
   router.post('/gmail/sync', async (req, res) => {
     if (!google) throw badRequest('Google is not set up on this server');
