@@ -11,9 +11,9 @@ import { useLoad, useAction } from '../../hooks/useApi.js';
 import { toQuery, post, get } from '../../api.js';
 import { useAuth } from '../../auth/AuthProvider.jsx';
 import { PageHeader, Button, Loaded, SkeletonRows, ErrorBox, useToast, useConfirm } from '../../ui/index.js';
-import { ScoreBadge } from '../research/researchUi.jsx';
 import { usePolling } from '../research/MandatesPage.jsx';
 import { RunAgentDialog } from './RunAgentDialog.jsx';
+import { TeamToggle } from '../../components/TeamToggle.jsx';
 import { ImportListDialog } from '../research/ImportListDialog.jsx';
 import { SendToReviewDialog, useSentToast } from '../research/SendToReviewDialog.jsx';
 import { actionIcon, STAGE_ICONS, needsYou, useActionLabel, daysSince } from './journey.jsx';
@@ -58,14 +58,12 @@ function FlowCardBody({ card, showOwner }) {
   const days = daysSince(card.journey.since);
   return (
     <>
-        <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 pe-6">
+        <div className="pe-6">
           <bdi className="min-w-0 font-semibold leading-snug text-fg group-hover:text-link">{card.company_name}</bdi>
-          {card.score !== undefined && <ScoreBadge score={card.score} tier={card.tier} />}
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12.5px] text-subtle">
-          {card.mandate_code && <span className="font-medium">{card.mandate_code}</span>}
-          <bdi>{card.target_country}</bdi>
-          <span aria-label={t('flow.daysInStage', { days })}>· {t('flow.daysShort', { days })}</span>
+        {/* No codes on the board (Tomer's request 32): plain words; agent and score show on hover and on the company card. */}
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12.5px] text-subtle" title={t('flow.cardDetails', { agent: card.mandate_code ?? '—', score: card.score, tier: card.tier })}>
+          <span>{t('flow.daysInStage', { days })}</span>
           {showOwner && <span>· {card.owner_name ?? t('research.noOwner')}</span>}
         </div>
         <div className={`mt-2.5 flex items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-[13px] font-medium ${urgent ? 'bg-signal-soft text-signal-fg' : next.kind === 'done' && next.outcome === 'won' ? 'bg-success-soft text-success-fg' : 'bg-sunken text-muted'}`}>
@@ -104,9 +102,8 @@ function Column({ stage, index, cards, showOwner, onRun, selection }) {
     >
       <header className="mb-2 px-1">
         <div className="flex items-center gap-1.5">
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface text-[12px] font-bold text-muted shadow-e1">{index + 1}</span>
           <Icon aria-hidden="true" size={15} className="shrink-0 text-subtle" />
-          <span className="tabular ms-auto rounded-full bg-surface px-2 text-[12px] font-semibold text-muted shadow-e1" aria-label={t('flow.countLabel', { count: cards.length })}>{cards.length}</span>
+          <span className="tabular ms-auto rounded-full bg-surface px-2 text-[12px] font-semibold text-muted shadow-e1">{t('flow.countLabel', { count: cards.length })}</span>
         </div>
         <h2 id={headingId} className="mt-1.5 text-sm font-semibold leading-snug text-fg">{t(`journeyStage.${stage}`)}</h2>
         {cards.length > 0 && <p className="mt-0.5 text-[12px] leading-snug text-subtle">{t(`flowHint.${stage}`)}</p>}
@@ -244,11 +241,7 @@ export function FlowPage() {
       subtitle={t('flow.subtitle')}
       actions={(
         <>
-          {isAdmin && (
-            <Button variant="ghost" aria-pressed={scope === 'all'} onClick={() => setScope(scope === 'me' ? 'all' : 'me')}>
-              {scope === 'me' ? t('research.showAll') : t('research.showMine')}
-            </Button>
-          )}
+          {isAdmin && <TeamToggle showAll={scope === 'all'} onChange={(all) => setScope(all ? 'all' : 'me')} />}
           <Button variant="secondary" icon={Download} loading={exportCsv.busy} onClick={() => exportCsv.run(scope)}>
             {t('flow.exportCsv')}
           </Button>

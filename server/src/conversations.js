@@ -244,7 +244,8 @@ export function conversationView(db, ai, contactId, now = new Date()) {
 /** One row per person approached, for the Conversations list (an owner sees their own cards; admins see all). */
 export function conversationRows(db, user, { all }, now = new Date()) {
   const rows = db.prepare(`SELECT a.contact_id, a.channel, a.sent_at AS first_sent_at, a.opportunity_id, k.full_name, k.job_title,
-      k.opted_out_at, c.id AS company_id, c.name AS company_name, o.owner_id, u.display_name AS owner_name
+      k.opted_out_at, c.id AS company_id, c.name AS company_name, o.owner_id, u.display_name AS owner_name,
+      o.status NOT IN ('rejected', 'deferred') AND NOT EXISTS (SELECT 1 FROM deals d WHERE d.opportunity_id = o.id AND d.status != 'open') AS still_open
     FROM approvals a JOIN contacts k ON k.id = a.contact_id JOIN companies c ON c.id = k.company_id
     JOIN opportunities o ON o.id = a.opportunity_id LEFT JOIN users u ON u.id = o.owner_id
     WHERE a.kind = 'first_approach' AND a.status = 'sent' ${all ? '' : 'AND o.owner_id = ?'} ORDER BY a.sent_at DESC`)
@@ -262,7 +263,8 @@ export function conversationRows(db, user, { all }, now = new Date()) {
       opt_out_pending: pending,
       followup,
       needs_answer: fresh > 0 || pending,
-      followup_due: followup.due && row.opted_out_at === null && !pending,
+      // Only companies still being worked on: a closed or rejected one never asks for a follow-up (Tomer's request 33).
+      followup_due: followup.due && row.opted_out_at === null && !pending && row.still_open === 1,
     };
   });
 }

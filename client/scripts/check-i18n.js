@@ -37,7 +37,7 @@ const DYNAMIC_KEYS = {
   rejectReason: enums.REJECT_REASONS, exampleLabel: enums.EXAMPLE_LABELS, sourceKind: enums.SOURCE_KINDS,
   mandateStatus: enums.MANDATE_STATUSES, mandateSchedule: enums.MANDATE_SCHEDULES, runTrigger: enums.RUN_TRIGGERS,
   aiProvider: ['claude', 'openai'], aiTask: enums.AI_TASKS, weekday: enums.WEEKDAYS.map(String),
-  'research.view': ['queue', 'tasks', 'manual', 'followup', 'accepted', 'rejected'],
+  'research.view': ['queue', 'tasks', 'manual', 'verify', 'deferred', 'accepted', 'rejected'],
   'research.field': ['entity_name', 'parent_company', 'business_unit', 'israel_connection', 'incorporation_country', 'hq_country',
     'model_primary', 'model_secondary', 'sector', 'subsector', 'customer_types', 'customer_markets', 'employees', 'revenue', 'ownership',
     'export_proof', 'registry_number', 'other_names'],

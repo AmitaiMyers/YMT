@@ -3,26 +3,27 @@
 
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ScanSearch, Plus } from 'lucide-react';
+import { ScanSearch, Plus, Target } from 'lucide-react';
 import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useLoad } from '../../hooks/useApi.js';
 import { toQuery } from '../../api.js';
 import { useAuth } from '../../auth/AuthProvider.jsx';
-import { Card, Loaded, PageHeader, Tabs, Table, EmptyState, SkeletonRows, Button, Badge } from '../../ui/index.js';
+import { Card, Loaded, PageHeader, Tabs, Table, EmptyState, SkeletonRows, Button, ButtonLink, Badge, Notice } from '../../ui/index.js';
+import { TeamToggle } from '../../components/TeamToggle.jsx';
 import { useCounts } from '../../app/CountsProvider.jsx';
 import { OpportunityStatus, VerdictBadge, FlagBadges, ScoreBadge, useEmployeesText } from './researchUi.jsx';
 import { AddOpportunityDialog } from './AddOpportunityDialog.jsx';
 import { MyTasks } from './MyTasks.jsx';
 
 // 'tasks' is "My tasks": the owner's open tasks and follow-ups (it replaces the Inbox's task list in the Focused view).
-const VIEWS = ['queue', 'tasks', 'manual', 'followup', 'accepted', 'rejected'];
+const VIEWS = ['queue', 'tasks', 'manual', 'verify', 'deferred', 'accepted', 'rejected'];
 
 export function ReviewPage() {
   const { t } = useI18n();
   const format = useFormat();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { counts, refresh } = useCounts();
+  const { refresh } = useCounts();
   const isAdmin = user.role === 'admin';
   const [view, setView] = useState('queue');
   const [scope, setScope] = useState('me');
@@ -31,6 +32,7 @@ export function ReviewPage() {
   const views = VIEWS.filter((key) => key !== 'manual' || isAdmin);
   const result = useLoad(view === 'tasks' ? null : `/research/review${toQuery({ view, owner: view === 'manual' ? '' : scope })}`);
   const myWork = useLoad('/my-work?scope=me'); // the overdue count on the "My tasks" tab
+  const viewCounts = useLoad(`/research/review/counts${toQuery({ owner: scope })}`); // a number on every tab (Tomer's request 20)
 
   const columns = [
     { key: 'company_name', label: t('research.company'), render: (card) => (
@@ -63,9 +65,8 @@ export function ReviewPage() {
   ];
 
   const tabCount = (key) => {
-    if (key === 'queue') return scope === 'me' ? counts.research : 0;
     if (key === 'tasks') return myWork.data ? myWork.data.overdue : 0;
-    return 0;
+    return viewCounts.data ? viewCounts.data[key] : 0;
   };
   const tabs = views.map((key) => ({ key, label: t(`research.view.${key}`), count: tabCount(key) }));
   return (
@@ -75,16 +76,14 @@ export function ReviewPage() {
         subtitle={t('research.reviewSubtitle')}
         actions={(
           <>
-            {isAdmin && view !== 'tasks' && (
-              <Button variant="ghost" onClick={() => setScope(scope === 'me' ? 'all' : 'me')} aria-pressed={scope === 'all'}>
-                {scope === 'me' ? t('research.showAll') : t('research.showMine')}
-              </Button>
-            )}
+            {isAdmin && view !== 'tasks' && <TeamToggle showAll={scope === 'all'} onChange={(all) => setScope(all ? 'all' : 'me')} />}
             <Button icon={Plus} onClick={() => setAdding(true)}>{t('research.addOpportunity')}</Button>
           </>
         )}
       />
       <Tabs tabs={tabs} active={view} onChange={setView} label={t('nav.research')}>
+        {view === 'tasks' && <Notice tone="info">{t('research.tasksHint')}</Notice>}
+        {view === 'queue' && <Notice tone="info">{t('research.queueHint')}</Notice>}
         {view === 'tasks' ? <MyTasks onChanged={myWork.reload} /> : (
         <Card padded>
           <Loaded result={result} skeleton={<SkeletonRows rows={6} />}>
@@ -93,7 +92,16 @@ export function ReviewPage() {
                 caption={t(`research.view.${view}`)}
                 columns={columns}
                 rows={cards}
-                empty={<EmptyState icon={ScanSearch} title={t('research.emptyQueue')}>{view === 'queue' ? t('research.emptyQueueHint') : null}</EmptyState>}
+                empty={(
+                  <EmptyState icon={ScanSearch} title={t('research.emptyQueue')}>
+                    {view === 'queue' && (
+                      <span className="flex flex-col items-center gap-3">
+                        {t('research.emptyQueueHint')}
+                        <ButtonLink variant="primary" icon={Target} to="/research/mandates">{t('research.goToAgents')}</ButtonLink>
+                      </span>
+                    )}
+                  </EmptyState>
+                )}
               />
             )}
           </Loaded>

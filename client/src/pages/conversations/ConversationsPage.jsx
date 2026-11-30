@@ -7,6 +7,7 @@ import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useLoad, useAction } from '../../hooks/useApi.js';
 import { post } from '../../api.js';
 import { useAuth } from '../../auth/AuthProvider.jsx';
+import { TeamToggle } from '../../components/TeamToggle.jsx';
 import { useCounts } from '../../app/CountsProvider.jsx';
 import { useGoogleReturn } from '../../hooks/useGoogleReturn.js';
 import { Card, Loaded, PageHeader, Tabs, Table, Badge, EmptyState, SkeletonRows, Button, ErrorBox, useToast } from '../../ui/index.js';
@@ -63,10 +64,11 @@ export function ConversationsPage() {
   useGoogleReturn();
   const tabCount = { needs_answer: counts.data ? counts.data.needs_answer : 0, followup_due: counts.data ? counts.data.followup_due : 0, all: 0 };
   const columns = [
-    { key: 'person', label: t('conversation.person'), render: (row) => (
+    // Company first and bold, the person under it (Tomer's request 30).
+    { key: 'person', label: t('conversation.company'), render: (row) => (
       <div>
-        <Link className="font-medium text-link hover:underline" to={`/conversations/${row.contact_id}`}><bdi>{row.full_name}</bdi></Link>
-        <div className="text-[13px] text-subtle"><bdi>{row.company_name}</bdi>{row.job_title && <> · <bdi>{row.job_title}</bdi></>}</div>
+        <Link className="font-semibold text-link hover:underline" to={`/conversations/${row.contact_id}`}><bdi>{row.company_name}</bdi></Link>
+        <div className="text-[13px] text-subtle"><bdi>{row.full_name}</bdi>{row.job_title && <> · <bdi>{row.job_title}</bdi></>}</div>
       </div>
     ) },
     { key: 'channel', label: t('outreach.channel'), render: (row) => t(`channel.${row.channel}`) },
@@ -74,7 +76,7 @@ export function ConversationsPage() {
       <div className="flex flex-wrap items-center gap-1.5">
         {row.opt_out_pending && <Badge tone="danger">{t('conversation.optOutPending')}</Badge>}
         {row.new_replies > 0 && <Badge tone="signal">{t('conversation.newReplies', { count: row.new_replies })}</Badge>}
-        {row.followup_due && <Badge tone="info">{t('conversation.followupDue', { number: row.followup.number })}</Badge>}
+        {row.followup_due && <Badge tone="info">{t('conversation.followupDue', { number: row.followup.number, max: row.followup.max })}</Badge>}
         {row.opted_out_at && <Badge tone="neutral">{t('contact.optedOut')}</Badge>}
         {!row.needs_answer && !row.followup_due && !row.opted_out_at && <span className="text-[13px] text-subtle">{t(`followupBlocker.${row.followup.blocker ?? 'waiting'}`, { date: format.date(row.followup.due_at) })}</span>}
       </div>
@@ -93,12 +95,7 @@ export function ConversationsPage() {
       <div className="space-y-6">
         <GmailCard />
         <Tabs tabs={CONVERSATION_VIEWS.map((key) => ({ key, label: t(`conversation.view.${key}`), count: tabCount[key] }))} active={view} onChange={setView} label={t('nav.conversations')}>
-          {user.role === 'admin' && (
-            <label className="mb-3 flex min-h-10 items-center gap-2 text-sm">
-              <input type="checkbox" className="h-5 w-5 accent-[var(--primary)]" checked={everyone} onChange={(event) => setEveryone(event.target.checked)} />
-              {t('conversation.everyone')}
-            </label>
-          )}
+          {user.role === 'admin' && <div className="mb-3"><TeamToggle showAll={everyone} onChange={setEveryone} /></div>}
           <Card padded={false}>
             <Loaded result={result} skeleton={<div className="p-4"><SkeletonRows rows={6} /></div>}>
               {(rows) => <Table caption={t('nav.conversations')} columns={columns} rows={rows.map((row) => ({ ...row, id: row.contact_id }))} empty={<EmptyState icon={MessagesSquare} title={t(`conversation.empty.${view}`)}>{t('conversation.emptyHint')}</EmptyState>} />}

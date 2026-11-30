@@ -148,7 +148,8 @@ const DECIDABLE_STATUSES = ['draft', 'needs_review', 'verify', 'deferred'];
 const VIEWS = {
   queue: ['draft', 'needs_review'],
   manual: ['manual_assignment'],
-  followup: ['verify', 'deferred'],
+  verify: ['verify'],      // Tomer's request 16: "to verify" and "keep in touch, later" are two tabs
+  deferred: ['deferred'],
   accepted: ['accepted'],
   rejected: ['rejected'],
 };
@@ -490,6 +491,20 @@ export function researchRoutes(db, { ai }) {
       LEFT JOIN opportunities o ON o.id = r.opportunity_id LEFT JOIN companies c ON c.id = o.company_id
       WHERE r.status IN ('queued', 'running') ORDER BY r.id`).all();
     res.json({ cards, runs });
+  });
+
+  /** How many companies each review tab holds (Tomer's request 20). */
+  router.get('/research/review/counts', (req, res) => {
+    const scope = parseOptionalEnum(req.query.owner, 'owner', ['me', 'all']) ?? 'me';
+    if (scope === 'all' && !isAdmin(req.user)) throw forbidden('Admin role required');
+    const counts = {};
+    for (const [view, statuses] of Object.entries(VIEWS)) {
+      if (view === 'manual' && !isAdmin(req.user)) continue;
+      const mine = view !== 'manual' && scope === 'me';
+      counts[view] = db.prepare(`SELECT COUNT(*) AS n FROM opportunities o WHERE o.status IN (${statuses.map(() => '?').join(', ')})
+        AND ${NOT_BLOCKED_SQL} ${mine ? 'AND o.owner_id = ?' : ''}`).get(...statuses, ...(mine ? [req.user.id] : [])).n;
+    }
+    res.json(counts);
   });
 
   router.get('/research/counts', (req, res) => {
