@@ -59,7 +59,7 @@ export function useViewMode() {
   return context;
 }
 
-/** Where "home" is: the inbox in Full mode, the lead-flow board in Focus mode. */
+/** Where "home" is: the inbox in Full mode, the "Today" screen in Focus mode. */
 export function useHomePath() {
-  return useViewMode().shows('inbox') ? '/' : '/flow';
+  return useViewMode().shows('inbox') ? '/' : '/today';
 }

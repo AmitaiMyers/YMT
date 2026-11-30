@@ -95,16 +95,23 @@ function LanguageButton({ className = '' }) {
   );
 }
 
-function SidebarFooter({ compact, onSearch, onShortcuts }) {
+/** Search at the top of the menu (Tomer's request 10): companies, contacts and deals by name. */
+function SearchButton({ compact, onSearch }) {
+  const { t } = useI18n();
+  return (
+    <button type="button" onClick={onSearch} className="mb-4 flex min-h-10 w-full items-center gap-2 rounded-[6px] bg-sidebar-active px-3 text-sm text-sidebar-muted hover:text-sidebar-fg" aria-label={t('palette.title')}>
+      <Search aria-hidden="true" size={16} />
+      {!compact && <><span className="flex-1 text-start">{t('palette.short')}</span><kbd dir="ltr" className="rounded border border-white/20 px-1 text-[11px]">Ctrl K</kbd></>}
+    </button>
+  );
+}
+
+function SidebarFooter({ compact, onShortcuts }) {
   const { t } = useI18n();
   const { user, logout } = useAuth();
   return (
     <div className="mt-auto flex flex-col gap-2 border-t border-white/10 pt-4">
       {!compact && <InstallButton variant="ghost" size="sm" className="justify-start !text-sidebar-muted hover:!bg-sidebar-active hover:!text-sidebar-fg" />}
-      <button type="button" onClick={onSearch} className="flex min-h-10 items-center gap-2 rounded-[6px] bg-sidebar-active px-3 text-sm text-sidebar-muted hover:text-sidebar-fg" aria-label={t('palette.title')}>
-        <Search aria-hidden="true" size={16} />
-        {!compact && <><span className="flex-1 text-start">{t('palette.short')}</span><kbd dir="ltr" className="rounded border border-white/20 px-1 text-[11px]">Ctrl K</kbd></>}
-      </button>
       <div className={`flex ${compact ? 'flex-col items-center' : 'items-center justify-between'} gap-1`}>
         <ThemeSwitch compact={compact} />
         <LanguageButton />
@@ -179,7 +186,7 @@ function MobileBars({ onSearch }) {
       <Dialog open={moreOpen} onClose={() => setMoreOpen(false)} title={t('nav.more')} variant="sheet">
         <div className="-m-5 flex min-h-full flex-col bg-sidebar p-4">
           <NavGroups compact={false} onNavigate={() => setMoreOpen(false)} />
-          <div className="mt-6"><SidebarFooter compact={false} onSearch={() => { setMoreOpen(false); onSearch(); }} /></div>
+          <div className="mt-6"><SidebarFooter compact={false} /></div>
         </div>
       </Dialog>
     </>
@@ -218,13 +225,15 @@ export function AppShell() {
       <aside className="no-print hidden bg-sidebar px-3 py-5 md:sticky md:top-0 md:flex md:h-screen md:w-[72px] md:shrink-0 md:flex-col md:overflow-y-auto xl:w-[248px]">
         <div className="contents xl:hidden">
           <Brand compact />
+          <SearchButton compact onSearch={() => setPaletteOpen(true)} />
           <NavGroups compact />
-          <SidebarFooter compact onSearch={() => setPaletteOpen(true)} onShortcuts={() => setShortcutsOpen(true)} />
+          <SidebarFooter compact onShortcuts={() => setShortcutsOpen(true)} />
         </div>
         <div className="hidden xl:contents">
           <Brand compact={false} />
+          <SearchButton compact={false} onSearch={() => setPaletteOpen(true)} />
           <NavGroups compact={false} />
-          <SidebarFooter compact={false} onSearch={() => setPaletteOpen(true)} onShortcuts={() => setShortcutsOpen(true)} />
+          <SidebarFooter compact={false} onShortcuts={() => setShortcutsOpen(true)} />
         </div>
       </aside>
 

@@ -9,7 +9,7 @@ import { requireAdmin } from '../auth.js';
 import {
   NEED_TYPES, SECTORS, RELATIONSHIP_ROLES, REVIEW_DECISIONS, REJECT_REASONS, MANDATE_STATUSES, MANDATE_SCHEDULES,
   ISRAEL_CONNECTIONS, EXAMPLE_LABELS, AI_PROVIDERS, AI_TASKS, MAX_RUN_BATCH, REVIEWABLE_STATUSES, DEAL_MODELS, DEPARTMENTS, LANGUAGES,
-  TRIGGER_KINDS, ORIGINATOR_KINDS, PROPOSAL_DISMISS_REASONS, PREFERRED_CHANNELS, SERVICE_STATUSES, LIVE_TRIGGER_KINDS, CLOSE_REASONS,
+  TRIGGER_KINDS, ORIGINATOR_KINDS, PROPOSAL_DISMISS_REASONS, PREFERRED_CHANNELS, SERVICE_STATUSES, LIVE_TRIGGER_KINDS, CLOSE_REASONS, NEEDS_YOU_ACTIONS,
 } from '../constants.js';
 import { loadMandate, findVersion, createMandate, createVersion, parseVersion, CRITERIA_FIELDS } from '../research/mandates.js';
 import { findExistingCompany, normalizeUrl, normalizeName, employeeBand, revenueBand } from '../research/classification.js';
@@ -474,18 +474,47 @@ export function researchRoutes(db, { ai }) {
    * The lead flow board: every card still in the flow (not rejected or deferred) with its stage and next action, plus
    * the agent runs in progress. Members see their own cards; admins can see everyone's (and cards without an owner).
    */
-  router.get('/flow', (req, res) => {
-    const scope = parseOptionalEnum(req.query.owner, 'owner', ['me', 'all']) ?? 'me';
-    if (scope === 'all' && !isAdmin(req.user)) throw forbidden('Admin role required');
+  /**
+   * The cards on the lead flow with what the board and its table show (Tomer's central request): the stage and next
+   * action, the main contact, the last thing that happened and the next step's date (the company's earliest open task,
+   * else the follow-up date or the meeting).
+   */
+  function flowCards(user, scope, now = new Date()) {
     const conditions = ["o.status NOT IN ('rejected', 'deferred')", NOT_BLOCKED_SQL];
     const params = [];
     if (scope === 'me') {
       conditions.push('o.owner_id = ?');
-      params.push(req.user.id);
+      params.push(user.id);
     }
     const rows = db.prepare(`${CARD_LIST_SQL} WHERE ${conditions.join(' AND ')} ORDER BY o.id DESC LIMIT 500`).all(...params);
-    const now = new Date();
-    const cards = withScores(rows, false).map((card) => ({ ...card, journey: journeyFor(db, findById(db, 'opportunities', card.id), now) }));
+    const contact = db.prepare(`SELECT id, full_name, job_title, email, phone, linkedin_url FROM contacts
+      WHERE company_id = ? AND opted_out_at IS NULL ORDER BY verified DESC, id LIMIT 1`);
+    const lastSent = db.prepare(`SELECT channel, sent_at AS at FROM approvals WHERE opportunity_id = ? AND status = 'sent' ORDER BY sent_at DESC LIMIT 1`);
+    const lastReply = db.prepare('SELECT channel, received_at AS at FROM replies WHERE company_id = ? ORDER BY received_at DESC LIMIT 1');
+    const lastMeeting = db.prepare("SELECT scheduled_at AS at FROM meetings WHERE company_id = ? AND status != 'cancelled' AND scheduled_at <= ? ORDER BY scheduled_at DESC LIMIT 1");
+    const nextTask = db.prepare('SELECT id, description, due_date FROM tasks WHERE company_id = ? AND done = 0 ORDER BY due_date IS NULL, due_date, id LIMIT 1');
+    const deal = db.prepare('SELECT id, stage, status, workflow_id FROM deals WHERE opportunity_id = ?');
+    return withScores(rows, false).map((card) => {
+      const journey = journeyFor(db, findById(db, 'opportunities', card.id), now);
+      const actions = [
+        ...[lastSent.get(card.id)].filter(Boolean).map((row) => ({ type: 'sent', ...row })),
+        ...[lastReply.get(card.company_id)].filter(Boolean).map((row) => ({ type: 'reply', ...row })),
+        ...[lastMeeting.get(card.company_id, now.toISOString())].filter(Boolean).map((row) => ({ type: 'meeting', channel: null, ...row })),
+      ].sort((a, b) => (a.at < b.at ? 1 : -1));
+      const task = nextTask.get(card.company_id) ?? null;
+      const cardDeal = deal.get(card.id) ?? null;
+      return {
+        ...card, journey, contact: contact.get(card.company_id) ?? null, last_action: actions[0] ?? null, next_task: task,
+        next_date: task && task.due_date ? task.due_date : journey.next.due_at ?? journey.next.at ?? null,
+        deal: cardDeal ? { ...cardDeal, stages: JSON.parse(findById(db, 'workflows', cardDeal.workflow_id).stages) } : null,
+      };
+    });
+  }
+
+  router.get('/flow', (req, res) => {
+    const scope = parseOptionalEnum(req.query.owner, 'owner', ['me', 'all']) ?? 'me';
+    if (scope === 'all' && !isAdmin(req.user)) throw forbidden('Admin role required');
+    const cards = flowCards(req.user, scope);
     const runs = db.prepare(`SELECT r.id, r.status, r.batch_size, r.created_at, m.code AS mandate_code, m.name AS mandate_name, c.name AS company_name
       FROM research_runs r JOIN mandates m ON m.id = r.mandate_id
       LEFT JOIN opportunities o ON o.id = r.opportunity_id LEFT JOIN companies c ON c.id = o.company_id
@@ -510,7 +539,9 @@ export function researchRoutes(db, { ai }) {
   router.get('/research/counts', (req, res) => {
     const queue = db.prepare(`SELECT COUNT(*) AS n FROM opportunities o WHERE o.owner_id = ? AND o.status IN ('draft', 'needs_review') AND ${NOT_BLOCKED_SQL}`).get(req.user.id).n;
     const manual = isAdmin(req.user) ? db.prepare(`SELECT COUNT(*) AS n FROM opportunities o WHERE o.status = 'manual_assignment' AND ${NOT_BLOCKED_SQL}`).get().n : 0;
-    res.json({ queue, manual });
+    // The Lead flow badge (Tomer's request 12): my companies whose next step is mine to take.
+    const flow = flowCards(req.user, 'me').filter((card) => NEEDS_YOU_ACTIONS.includes(card.journey.next.kind)).length;
+    res.json({ queue, manual, flow });
   });
 
   router.get('/opportunities/:id', (req, res) => {

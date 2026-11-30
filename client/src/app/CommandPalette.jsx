@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Plus, CalendarPlus, Building2, SquareKanban, SunMoon, Languages, CornerDownLeft } from 'lucide-react';
+import { Search, Plus, UserRound, CalendarPlus, Building2, SquareKanban, SunMoon, Languages, CornerDownLeft } from 'lucide-react';
 import { Dialog } from '../ui/index.js';
 import { useTheme } from '../ui/theme.jsx';
 import { useI18n } from '../i18n/I18nProvider.jsx';
@@ -14,10 +14,10 @@ import { useViewMode } from './viewMode.jsx';
 const SEARCH_DELAY_MS = 200;
 
 function useRemoteSearch(query) {
-  const [results, setResults] = useState({ companies: [], deals: [] });
+  const [results, setResults] = useState({ companies: [], contacts: [], deals: [] });
   useEffect(() => {
     if (query.trim().length < 2) {
-      setResults({ companies: [], deals: [] });
+      setResults({ companies: [], contacts: [], deals: [] });
       return undefined;
     }
     let cancelled = false;
@@ -62,7 +62,11 @@ export function CommandPalette({ open, onClose }) {
     const needle = query.trim().toLowerCase();
     const filtered = needle ? local.filter((item) => item.label.toLowerCase().includes(needle)) : local;
     return [
-      ...remote.companies.map((c) => ({ id: `c-${c.id}`, icon: Building2, label: c.name, hint: c.industry, run: go(`/companies/${c.id}`) })),
+      ...remote.companies.map((c) => ({ id: `c-${c.id}`, icon: Building2, label: c.name, hint: c.industry, run: go(c.card_id ? `/research/cards/${c.card_id}` : `/companies/${c.id}`) })),
+      ...remote.contacts.map((p) => ({
+        id: `p-${p.id}`, icon: UserRound, label: p.full_name, hint: [p.job_title, p.company_name].filter(Boolean).join(' · '),
+        run: go(p.card_id ? `/research/cards/${p.card_id}` : `/companies/${p.company_id}`),
+      })),
       ...remote.deals.map((d) => ({ id: `d-${d.id}`, icon: SquareKanban, label: d.title, hint: d.company_name, run: go(`/deals/${d.id}`) })),
       ...filtered,
     ];

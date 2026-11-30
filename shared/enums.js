@@ -141,5 +141,7 @@ export const JOURNEY_STAGES = ['review', 'approved', 'message', 'waiting', 'repl
 // Why a company was closed without a deal (30.11.2026, Tomer's request 5): counted on the board and in the report.
 export const CLOSE_REASONS = ['no_answer', 'not_interested', 'not_relevant', 'other'];
 // The one next action of a card at its stage.
+// Next actions that wait on the owner: the board's "needs you" and the Lead flow badge.
+export const NEEDS_YOU_ACTIONS = ['decide', 'assign', 'pick_contact', 'find_route', 'draft_message', 'send', 'followup', 'answer', 'schedule', 'summarize', 'close'];
 export const JOURNEY_ACTIONS = ['decide', 'assign', 'pick_contact', 'find_route', 'draft_message', 'send', 'wait', 'followup', 'answer', 'schedule',
   'meeting_upcoming', 'summarize', 'close', 'done'];

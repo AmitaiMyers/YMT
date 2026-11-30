@@ -3,10 +3,8 @@
 import { Check, Search, FileSearch, UserPlus, PenLine, Send, Hourglass, Reply, MessageSquareReply, CalendarPlus, CalendarClock,
   NotebookPen, Handshake, Trophy, CircleX, UserCog, SearchX, FileSignature, Minus } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nProvider.jsx';
-import { JOURNEY_STAGES } from '../../../../shared/enums.js';
+import { JOURNEY_STAGES, NEEDS_YOU_ACTIONS } from '../../../../shared/enums.js';
 
-// Actions where the owner is the one who moves the card; the others are waiting on someone else or done.
-const NEEDS_YOU = ['decide', 'assign', 'pick_contact', 'find_route', 'draft_message', 'send', 'followup', 'answer', 'schedule', 'summarize', 'close'];
 
 export const ACTION_ICONS = {
   decide: FileSearch, assign: UserCog, pick_contact: UserPlus, find_route: SearchX, draft_message: PenLine, send: Send, wait: Hourglass, followup: Reply,
@@ -23,7 +21,7 @@ export function actionIcon(next) {
 }
 
 export function needsYou(next) {
-  return NEEDS_YOU.includes(next.kind);
+  return NEEDS_YOU_ACTIONS.includes(next.kind);
 }
 
 /** The short label of a next action, e.g. "Approve & send the message" or "Meeting on 3 Dec". */

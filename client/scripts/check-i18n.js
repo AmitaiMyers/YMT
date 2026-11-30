@@ -19,7 +19,7 @@ const DYNAMIC_KEYS = {
   companyTab: ['overview', 'contacts', 'triggers', 'pipeline', 'meetings', 'documents', 'matches', 'sharing', 'discovery', 'research'],
   privacy: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'],
   navGroup: ['today', 'research', 'win', 'clients', 'manage'],
-  nav: ['inbox', 'approvals', 'calendar', 'flow', 'research', 'conversations', 'mandates', 'watchLists', 'researchMetrics', 'leads', 'pipeline', 'clients', 'documents', 'network', 'dashboard', 'settings'],
+  nav: ['inbox', 'today', 'approvals', 'calendar', 'flow', 'research', 'conversations', 'mandates', 'watchLists', 'researchMetrics', 'leads', 'pipeline', 'clients', 'documents', 'network', 'dashboard', 'settings'],
   theme: ['system', 'light', 'dark'],
   'leads.tab': ['search', 'triggers', 'new'],
   'clients.scope': ['clients', 'all'],
@@ -72,6 +72,9 @@ const DYNAMIC_KEYS = {
   // Closing a company (30.11.2026)
   closeReason: [...enums.CLOSE_REASONS, 'unknown'],
   importProblem: ['stage', 'close_reason', 'date', 'channel', 'touch_without_contact', 'website'],
+  // Lead flow table (30.11.2026)
+  'flow.layoutName': ['table', 'board'], 'flowTable.column': ['company', 'stage', 'next', 'date', 'last', 'links', 'owner'],
+  'flowTable.sortBy': ['date', 'name', 'recent'],
   'approval.sendConfirm': enums.OUTREACH_CHANNELS, 'toast.sentVia': enums.OUTREACH_CHANNELS, 'auth.hero': ['find', 'approve', 'close'],
 };
 

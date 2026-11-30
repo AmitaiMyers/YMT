@@ -4,8 +4,8 @@
 // its step; "Select" picks cards to run their agent on together. Desktop first: columns scroll sideways inside the board.
 
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Play, Bot, Sparkles, Download, Upload, ListChecks, Check, X, Trash2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Play, Bot, Sparkles, Download, Upload, ListChecks, Check, X, Trash2, Table2, Columns3, Plus } from 'lucide-react';
 import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useLoad, useAction } from '../../hooks/useApi.js';
 import { toQuery, post, get } from '../../api.js';
@@ -14,6 +14,8 @@ import { PageHeader, Button, Loaded, SkeletonRows, ErrorBox, useToast, useConfir
 import { usePolling } from '../research/MandatesPage.jsx';
 import { RunAgentDialog } from './RunAgentDialog.jsx';
 import { TeamToggle } from '../../components/TeamToggle.jsx';
+import { FlowTable } from './FlowTable.jsx';
+import { AddOpportunityDialog } from '../research/AddOpportunityDialog.jsx';
 import { ImportListDialog } from '../research/ImportListDialog.jsx';
 import { SendToReviewDialog, useSentToast } from '../research/SendToReviewDialog.jsx';
 import { actionIcon, STAGE_ICONS, needsYou, useActionLabel, daysSince } from './journey.jsx';
@@ -129,6 +131,7 @@ function Column({ stage, index, cards, showOwner, onRun, selection }) {
 }
 
 const RUN_LINES_SHOWN = 4;
+const LAYOUT_KEY = 'ymt.flow.layout';
 
 function RunningAgents({ runs }) {
   const { t } = useI18n();
@@ -222,6 +225,15 @@ export function FlowPage() {
   const [importing, setImporting] = useState(false);
   const [sending, setSending] = useState(null); // { list, entryIds } after an import
   const [selecting, setSelecting] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const navigate = useNavigate();
+  // Table first (Tomer's central request); the board is the other tab. The choice is remembered on this computer.
+  const [layout, setLayoutState] = useState(() => window.localStorage.getItem(LAYOUT_KEY) ?? 'table');
+  const setLayout = (next) => {
+    window.localStorage.setItem(LAYOUT_KEY, next);
+    setLayoutState(next);
+    if (next === 'table') { setSelecting(false); selection.clear(); }
+  };
   const selection = useSelection();
   const result = useLoad(`/flow${toQuery({ owner: scope })}`);
   const exportCsv = useExportCsv();
@@ -246,9 +258,12 @@ export function FlowPage() {
             {t('flow.exportCsv')}
           </Button>
           <Button variant="secondary" icon={Upload} onClick={() => setImporting(true)}>{t('flow.importCsv')}</Button>
-          <Button variant={selecting ? 'primary' : 'secondary'} icon={selecting ? X : ListChecks} aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
-            {selecting ? t('flow.selectDone') : t('flow.select')}
-          </Button>
+          {layout === 'board' && (
+            <Button variant={selecting ? 'primary' : 'secondary'} icon={selecting ? X : ListChecks} aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
+              {selecting ? t('flow.selectDone') : t('flow.select')}
+            </Button>
+          )}
+          <Button variant="secondary" icon={Plus} onClick={() => setAdding(true)}>{t('research.addOpportunity')}</Button>
           <Button icon={Sparkles} onClick={() => setRunning(true)}>{t('flow.runAgent')}</Button>
         </>
       )}
@@ -257,6 +272,16 @@ export function FlowPage() {
   return (
     <>
       {header}
+      <div role="group" aria-label={t('flow.layout')} className="mb-4 inline-flex rounded-[10px] border border-line-strong bg-surface p-1 shadow-e1">
+        {[['table', Table2], ['board', Columns3]].map(([key, Icon]) => (
+          <button
+            key={key} type="button" aria-pressed={layout === key} onClick={() => setLayout(key)}
+            className={`flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-sm font-medium transition-colors transition-ui ${layout === key ? 'bg-primary text-on-primary' : 'text-muted hover:bg-hover'}`}
+          >
+            <Icon aria-hidden="true" size={16} />{t(`flow.layoutName.${key}`)}
+          </button>
+        ))}
+      </div>
       {exportCsv.error && <div className="mb-4"><ErrorBox message={exportCsv.error} /></div>}
       {afterImport.error && <div className="mb-4"><ErrorBox message={afterImport.error} /></div>}
       {selecting && (
@@ -282,6 +307,7 @@ export function FlowPage() {
           return (
             <>
               <RunningAgents runs={data.runs} />
+              {layout === 'table' ? <FlowTable cards={data.cards} showOwner={scope === 'all'} onChanged={result.reload} /> : (
               <div className="flow-board -mx-4 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6" tabIndex={0} aria-label={t('flow.boardLabel')}>
                 <div className="flex items-stretch gap-3">
                   {JOURNEY_STAGES.map((stage, index) => (
@@ -289,6 +315,7 @@ export function FlowPage() {
                   ))}
                 </div>
               </div>
+              )}
             </>
           );
         }}
@@ -303,6 +330,11 @@ export function FlowPage() {
           }}
         />
       )}
+      <AddOpportunityDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        onCreated={(card) => { setAdding(false); navigate(`/research/cards/${card.id}`); }}
+      />
       {importing && <ImportListDialog open destination="flow" onClose={() => setImporting(false)} onImported={(imported) => afterImport.run(imported)} />}
       {sending && (
         <SendToReviewDialog

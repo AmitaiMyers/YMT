@@ -79,12 +79,17 @@ export function inboxRoutes(db) {
     if (typeof req.query.q !== 'string') throw badRequest('q is required');
     const q = req.query.q.trim();
     if (q.length < 2) {
-      res.json({ companies: [], deals: [] });
+      res.json({ companies: [], contacts: [], deals: [] });
       return;
     }
     const like = `%${q}%`;
     res.json({
-      companies: db.prepare(`SELECT c.id, c.name, c.industry, c.is_client FROM companies c WHERE c.name LIKE ? AND ${visibleCompanySql('c')} ORDER BY c.name LIMIT ${SEARCH_LIMIT}`).all(like),
+      // A company on the lead flow opens its card (card_id); contacts by name too (Tomer's request 10).
+      companies: db.prepare(`SELECT c.id, c.name, c.industry, c.is_client, (SELECT MAX(o.id) FROM opportunities o WHERE o.company_id = c.id) AS card_id
+        FROM companies c WHERE c.name LIKE ? AND ${visibleCompanySql('c')} ORDER BY c.name LIMIT ${SEARCH_LIMIT}`).all(like),
+      contacts: db.prepare(`SELECT k.id, k.full_name, k.job_title, c.id AS company_id, c.name AS company_name,
+          (SELECT MAX(o.id) FROM opportunities o WHERE o.company_id = c.id) AS card_id
+        FROM contacts k JOIN companies c ON c.id = k.company_id WHERE k.full_name LIKE ? AND ${visibleCompanySql('c')} ORDER BY k.full_name LIMIT ${SEARCH_LIMIT}`).all(like),
       deals: db.prepare(`SELECT d.id, d.title, d.stage, c.name AS company_name FROM deals d JOIN companies c ON c.id = d.company_id
         WHERE d.status = 'open' AND (d.title LIKE ? OR c.name LIKE ?) ORDER BY d.title LIMIT ${SEARCH_LIMIT}`).all(like, like),
     });
