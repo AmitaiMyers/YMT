@@ -184,3 +184,38 @@ test('a follow-up sent outside the CRM can be logged from the conversation row',
   assert.equal(logged.status, 201, logged.data.error);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM approvals WHERE contact_id = ? AND kind = 'approach_followup' AND status = 'sent'").get(dana).n, before + 1);
 });
+
+test('the step can be set by hand from the card: meeting, quote, client, back to review, rejected (excluded)', async () => {
+  const shirId = db.prepare("SELECT id FROM users WHERE username = 'shir'").get().id;
+  const company = insert(db, 'companies', { name: 'Manual Co', industry: 'x', country: 'Israel', website: 'https://manual.example' });
+  const card = insert(db, 'opportunities', {
+    company_id: company, owner_id: shirId, relationship_role: 'client', target_country: 'India', need_type: 'market_entry_distribution', business_need: 'x',
+    evidence_source_id: insert(db, 'sources', { url: 'https://news.example/manual', kind: 'web' }), evidence_date: '2026-11-01', evidence_quote: 'q',
+    status: 'draft', flags: '[]', unknowns: '[]',
+  });
+  const set = (stage) => call('shir', 'POST', `/opportunities/${card}/stage`, { stage });
+  const stageOf = async () => (await call('shir', 'GET', `/opportunities/${card}`)).data.journey;
+  assert.equal((await set('meeting')).status, 200);
+  assert.deepEqual(await stageOf().then((j) => [j.stage, j.next.kind]), ['meeting', 'schedule']);
+  await set('quote');
+  assert.equal((await stageOf()).stage, 'quote');
+  await set('won');
+  assert.deepEqual(await stageOf().then((j) => [j.stage, j.next.outcome]), ['closed', 'won']);
+  await set('review');
+  assert.equal((await stageOf()).stage, 'review');
+  assert.equal((await set('nowhere')).status, 400);
+  await set('rejected');
+  assert.equal(await stageOf(), null);
+  assert.ok(db.prepare('SELECT 1 FROM blocked_companies WHERE company_id = ?').get(company)); // rejected = excluded
+});
+
+test('segments: companies grouped by segment, ranked by a strength that shows its parts', async () => {
+  db.prepare("UPDATE companies SET industry = 'Valves' WHERE name = 'Acme'").run();
+  const segments = (await call('shir', 'GET', '/research/segments')).data;
+  const valves = segments.find((row) => row.segment === 'Valves');
+  assert.ok(valves, JSON.stringify(segments.map((row) => row.segment)));
+  assert.deepEqual([valves.companies, valves.won, valves.positive_pct], [1, 1, 100]);
+  assert.equal(valves.list[0].company_name, 'Acme');
+  assert.ok(segments.every((row, index) => index === 0 || segments[index - 1].strength >= row.strength));
+  assert.equal((await call('shir', 'GET', '/research/segments?owner=all')).status, 403);
+});

@@ -7,6 +7,7 @@ import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useLoad } from '../../hooks/useApi.js';
 import { toQuery } from '../../api.js';
 import { Card, Loaded, PageHeader, Table, SkeletonRows, EmptyState } from '../../ui/index.js';
+import { SegmentsPanel } from './SegmentsPanel.jsx';
 import { FieldRow, FieldInput } from '../../components/EntityForm.jsx';
 import { useCost } from './researchUi.jsx';
 
@@ -50,6 +51,8 @@ export function MetricsPage() {
   return (
     <>
       <PageHeader title={t('nav.researchMetrics')} subtitle={t('metrics.subtitle')} />
+      <div className="mb-6"><SegmentsPanel /></div>
+      <h2 className="mb-3 text-lg font-semibold text-fg">{t('metrics.agentsTitle')}</h2>
       <Card className="mb-6">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:max-w-xl">
           <FieldRow field={{ name: 'from', label: t('metrics.from') }} inputId="metrics-from">

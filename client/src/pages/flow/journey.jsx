@@ -48,9 +48,14 @@ export function daysSince(iso) {
  */
 function stageState(index, journey) {
   const current = JOURNEY_STAGES.indexOf(journey.stage);
-  if (journey.stage !== 'closed') return index < current ? 'done' : index === current ? 'current' : 'todo';
+  const happened = (stage) => !(journey.skipped ?? []).includes(stage);
+  if (journey.stage !== 'closed') {
+    if (index === current) return 'current';
+    if (index > current) return 'todo';
+    return happened(JOURNEY_STAGES[index]) ? 'done' : 'skipped';
+  }
   if (index === current) return journey.next.outcome === 'won' ? 'done' : 'lost';
-  return index <= JOURNEY_STAGES.indexOf(journey.reached) ? 'done' : 'skipped';
+  return index <= JOURNEY_STAGES.indexOf(journey.reached) && happened(JOURNEY_STAGES[index]) ? 'done' : 'skipped';
 }
 
 export function JourneyBar({ journey }) {

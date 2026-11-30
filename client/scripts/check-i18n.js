@@ -57,7 +57,7 @@ const DYNAMIC_KEYS = {
   market: enums.MARKETS, marketStatus: enums.MARKET_STATUSES, marketFit: enums.MARKET_FITS, exportProof: enums.EXPORT_PROOFS,
   triggerKind: enums.TRIGGER_KINDS, subsectorFit: enums.SUBSECTOR_FITS, serviceStatus: enums.SERVICE_STATUSES,
   originator: enums.ORIGINATOR_KINDS, preferredChannel: enums.PREFERRED_CHANNELS, dismissReason: enums.PROPOSAL_DISMISS_REASONS,
-  dropReason: enums.DROP_REASONS, 'score.part': enums.SCORE_PARTS, 'score.dm': enums.DECISION_MAKER_LEVELS,
+  dropReason: enums.DROP_REASONS, 'score.part': enums.SCORE_PARTS, 'score.explain': enums.SCORE_PARTS, 'score.dm': enums.DECISION_MAKER_LEVELS,
   'score.service': enums.SERVICE_FIT_LEVELS, 'score.evidence': enums.EVIDENCE_LEVELS,
   'shepha.field': ['name', 'website', 'registry_number', 'note'],
   // View mode (24.11.2026)
@@ -71,6 +71,9 @@ const DYNAMIC_KEYS = {
   'journey.state': ['done', 'current', 'todo', 'lost', 'skipped'],
   // Closing a company (30.11.2026)
   closeReason: [...enums.CLOSE_REASONS, 'unknown'],
+  manualStage: ['review', 'approved', 'meeting', 'quote', 'won', 'rejected', 'deferred'],
+  'segments.outcome': ['positive', 'negative', 'no_answer', 'waiting'],
+  'segments.column': ['rank', 'company', 'score', 'stage', 'outcome', 'need'],
   importProblem: ['stage', 'close_reason', 'date', 'channel', 'touch_without_contact', 'website'],
   // Lead flow table (30.11.2026)
   'flow.layoutName': ['table', 'board'], 'flowTable.column': ['company', 'stage', 'next', 'date', 'last', 'links', 'owner'],

@@ -23,6 +23,7 @@ import { googleRoutes, googleCallbackRoutes } from './routes/google.js';
 import { researchRoutes } from './routes/research.js';
 import { watchListRoutes } from './routes/watchLists.js';
 import { blockedRoutes } from './routes/blocked.js';
+import { backfillExcluded } from './research/blocked.js';
 import { outreachRoutes } from './routes/outreach.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { discoveryRoutes, publicDiscoveryRoutes } from './routes/discovery.js';
@@ -36,6 +37,7 @@ import { createAiService } from './ai/service.js';
  *   Without `ai`, research screens work but runs report that no AI provider is configured.
  */
 export function createApp(db, { dbPath, hostingLocation, clientDist, trustProxy = 'loopback', google = null, ai = createAiService(db, {}), fetchImpl = fetch }) {
+  backfillExcluded(db); // once: every company already judged not relevant joins the excluded list
   const app = express();
   // Behind a hosting proxy/load balancer this must count its hops, or every visitor shares the proxy's IP
   // (one login rate-limit bucket for everybody).

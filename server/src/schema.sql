@@ -364,14 +364,15 @@ CREATE TABLE IF NOT EXISTS watch_list_entries (
   UNIQUE (list_id, name_key)
 );
 
--- Companies YMT told the agents never to suggest (27.11.2026), e.g. after an approach that failed. All agents, until
--- removed. Matched by company, website domain or normalised name; the company's cards leave the board and the review.
+-- Excluded companies (27.11.2026; renamed from "Don't suggest" 30.11): companies YMT told the agents never to suggest,
+-- e.g. after an approach that failed, and every company rejected or closed as not relevant. All agents, until removed. Matched by company, website domain or normalised name; the company's cards leave the board and the review.
 CREATE TABLE IF NOT EXISTS blocked_companies (
   id INTEGER PRIMARY KEY,
   company_id INTEGER REFERENCES companies(id) ON DELETE CASCADE, -- set when the company is in the CRM
   name TEXT NOT NULL,
   name_key TEXT NOT NULL,
   domain TEXT,
+  category TEXT,                      -- the team's own classification, typed by hand (e.g. "competitor", "SHEPHA client")
   reason TEXT,
   blocked_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))

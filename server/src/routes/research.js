@@ -63,6 +63,10 @@ const VERSION_SPEC = { ...CRITERIA_SPEC, change_note: { type: 'text', required: 
 const POSITIVE_REPLIES = ['interested', 'question', 'referral'];
 const NEGATIVE_REPLIES = ['not_interested', 'opt_out'];
 const TALKED_STAGES = ['call', 'meeting', 'proposal', 'contract'];
+// Steps a person can set by hand on the card, and the deal stage each one means (first one the workflow has).
+const MANUAL_STAGES = ['review', 'approved', 'meeting', 'quote', 'won', 'rejected', 'deferred'];
+const MANUAL_DEAL_STAGES = { approved: ['research'], meeting: ['meeting', 'call'], quote: ['proposal', 'contract'], won: ['contract', 'proposal'] };
+const STAGE_SPEC = { stage: { type: 'string', required: true, enum: MANUAL_STAGES }, note: { type: 'text', max: 1000 } };
 const CLOSE_SPEC = {
   outcome: { type: 'string', required: true, enum: ['won', 'lost'] },
   reason: { type: 'string', enum: CLOSE_REASONS },
@@ -224,7 +228,7 @@ function dateRange(query) {
 const CARD_LIST_SQL = `
   SELECT o.id, o.status, o.verdict, o.flags, o.unknowns, o.evidence_date, o.target_country, o.need_type, o.business_need,
     o.relationship_role, o.created_at, o.decided_at, o.decision_reason, o.owner_id, o.mandate_id,
-    c.id AS company_id, c.name AS company_name, c.sector, c.israel_connection, c.employees_min, c.employees_max,
+    c.id AS company_id, c.name AS company_name, c.sector, c.industry, c.israel_connection, c.employees_min, c.employees_max,
     c.revenue_usd_min, c.revenue_usd_max, m.code AS mandate_code, u.display_name AS owner_name
   FROM opportunities o
   JOIN companies c ON c.id = o.company_id
@@ -612,13 +616,54 @@ export function researchRoutes(db, { ai }) {
         company_id: opportunity.company_id, deal_id: id, channel: 'note', direction: 'internal', user_id: req.user.id, occurred_at: now,
         summary: `Closed: ${values.outcome}${values.reason ? ` (${values.reason})` : ''}${values.note ? ` – ${values.note}` : ''}`,
       });
-      if (values.dont_suggest === 1) {
+      if (values.dont_suggest === 1 || values.reason === 'not_relevant') {
         blockCompany(db, { companyId: opportunity.company_id, name: null, reason: values.note ?? values.reason, userId: req.user.id });
       }
       return id;
     });
     audit(db, req.user.id, 'company.closed', 'deals', dealId, `${values.outcome}${values.reason ? `: ${values.reason}` : ''}`);
     res.json({ ok: true, deal_id: dealId });
+  });
+
+  /**
+   * Set a company's step by hand from its card (30.11.2026): back to review, approved, meeting, quote, became a client,
+   * rejected or keep in touch later. (Closing without a deal goes through "Close company", which asks for the reason;
+   * the message steps – first message, waiting, replied – follow from the messages themselves.)
+   */
+  router.post('/opportunities/:id/stage', (req, res) => {
+    const opportunity = findById(db, 'opportunities', parseId(req.params.id));
+    assertCanSee(req.user, opportunity);
+    const { stage, note } = parseBody(STAGE_SPEC, req.body);
+    const now = nowIso();
+    transaction(db, () => {
+      if (stage === 'review') {
+        update(db, 'opportunities', opportunity.id, { status: 'needs_review', decision_reason: null, decision_note: null, decided_by: null, decided_at: null, defer_until: null });
+      } else if (stage === 'rejected') {
+        update(db, 'opportunities', opportunity.id, { status: 'rejected', decision_reason: 'other', decision_note: note ?? 'Set by hand', decided_by: req.user.id, decided_at: now });
+        blockCompany(db, { companyId: opportunity.company_id, name: null, reason: note, userId: req.user.id });
+      } else if (stage === 'deferred') {
+        const deferUntil = new Date(Date.now() + DEFER_DEFAULT_DAYS * 86400000).toISOString().slice(0, 10);
+        update(db, 'opportunities', opportunity.id, { status: 'deferred', decision_note: note, decided_by: req.user.id, decided_at: now, defer_until: deferUntil });
+      } else {
+        if (opportunity.status !== 'accepted') {
+          update(db, 'opportunities', opportunity.id, { status: 'accepted', decision_reason: null, decided_by: req.user.id, decided_at: now, defer_until: null });
+        }
+        const dealId = openDefaultDeal(db, findById(db, 'opportunities', opportunity.id), req.user.id);
+        const deal = findById(db, 'deals', dealId);
+        const stages = JSON.parse(findById(db, 'workflows', deal.workflow_id).stages);
+        const dealStage = MANUAL_DEAL_STAGES[stage].find((candidate) => stages.includes(candidate));
+        update(db, 'deals', dealId, {
+          stage: dealStage, stage_changed_at: now, last_activity_at: now,
+          status: stage === 'won' ? 'won' : 'open', closed_at: stage === 'won' ? now : null, close_reason: null, close_note: null,
+        });
+      }
+      recordInteraction(db, {
+        company_id: opportunity.company_id, channel: 'note', direction: 'internal', user_id: req.user.id, occurred_at: now,
+        summary: `Step set by hand: ${stage}${note ? ` – ${note}` : ''}`,
+      });
+    });
+    audit(db, req.user.id, 'company.stage_set', 'opportunities', opportunity.id, stage);
+    res.json({ ok: true });
   });
 
   /** Reopen a closed company: the deal is open again at the stage it had. */
@@ -658,6 +703,8 @@ export function researchRoutes(db, { ai }) {
         decided_at: decidedAt.toISOString(), review_seconds: reviewSeconds, defer_until: deferUntil,
       });
       const company = findById(db, 'companies', opportunity.company_id);
+      // A rejected company is not relevant: it joins the excluded list, so no agent suggests it again.
+      if (decision === 'reject') blockCompany(db, { companyId: company.id, name: null, reason: note, userId: req.user.id });
       if (decision === 'accept' && company.outreach_owner_id === null && opportunity.owner_id !== null) {
         update(db, 'companies', company.id, { outreach_owner_id: opportunity.owner_id, updated_at: nowIso() });
       }
@@ -929,31 +976,91 @@ export function researchRoutes(db, { ai }) {
    * The outreach report (Tomer's request 6): of the companies I wrote to, how many answered yes, how many no, the
    * response rate, and how the closed ones ended (won, and each close reason). Counted per company, not per message.
    */
+  /**
+   * How the outreach to one company stands: null when nobody wrote to it, else 'positive' (said yes, talks moved on or
+   * it became a client), 'negative' (said no, or closed as not interested / not relevant), 'no_answer' (closed with no
+   * reply) or 'waiting'. One rule for the outreach report and the segment analysis.
+   */
+  const outreachRows = (scopeSql, params) => db.prepare(`SELECT o.id, o.company_id, o.status, d.status AS deal_status, d.stage AS deal_stage, d.close_reason,
+      (SELECT COUNT(*) FROM approvals a WHERE a.opportunity_id = o.id AND a.status = 'sent' AND a.kind IN ('first_approach', 'approach_followup')) AS sent
+    FROM opportunities o LEFT JOIN deals d ON d.opportunity_id = o.id WHERE ${scopeSql}`).all(...params);
+  const replyClasses = db.prepare('SELECT classification FROM replies WHERE company_id = ? AND classification IS NOT NULL');
+  function outreachOutcome(row) {
+    if (row.sent === 0) return null;
+    const classes = replyClasses.all(row.company_id).map((reply) => reply.classification);
+    const said = (list) => classes.some((value) => list.includes(value));
+    if (said(POSITIVE_REPLIES) || row.deal_status === 'won' || TALKED_STAGES.includes(row.deal_stage)) return 'positive';
+    if (said(NEGATIVE_REPLIES) || (row.deal_status === 'lost' && ['not_interested', 'not_relevant'].includes(row.close_reason))) return 'negative';
+    return row.deal_status === 'lost' ? 'no_answer' : 'waiting';
+  }
+
+  /**
+   * The outreach report (Tomer's request 6): of the companies I wrote to, how many answered yes, how many no, the
+   * response rate, and how the closed ones ended (won, and each close reason). Counted per company, not per message.
+   */
   router.get('/reports/outreach', (req, res) => {
     const scope = parseOptionalEnum(req.query.owner, 'owner', ['me', 'all']) ?? 'me';
     if (scope === 'all' && !isAdmin(req.user)) throw forbidden('Admin role required');
-    const cards = db.prepare(`SELECT o.id, o.company_id, o.status, d.status AS deal_status, d.stage AS deal_stage, d.close_reason,
-        (SELECT COUNT(*) FROM approvals a WHERE a.opportunity_id = o.id AND a.status = 'sent' AND a.kind IN ('first_approach', 'approach_followup')) AS sent
-      FROM opportunities o LEFT JOIN deals d ON d.opportunity_id = o.id
-      WHERE o.status NOT IN ('draft', 'needs_review', 'manual_assignment') ${scope === 'me' ? 'AND o.owner_id = ?' : ''}`)
-      .all(...(scope === 'me' ? [req.user.id] : []));
-    const replyClasses = db.prepare('SELECT classification FROM replies WHERE company_id = ? AND classification IS NOT NULL');
+    const rows = outreachRows(`o.status NOT IN ('draft', 'needs_review', 'manual_assignment') ${scope === 'me' ? 'AND o.owner_id = ?' : ''}`, scope === 'me' ? [req.user.id] : []);
     const report = { approached: 0, messages: 0, positive: 0, negative: 0, no_answer: 0, waiting: 0, won: 0, close_reasons: Object.fromEntries(CLOSE_REASONS.map((reason) => [reason, 0])) };
-    for (const card of cards) {
-      if (card.deal_status === 'won') report.won += 1;
-      if (card.deal_status === 'lost' && card.close_reason) report.close_reasons[card.close_reason] += 1;
-      if (card.sent === 0) continue;
+    for (const row of rows) {
+      if (row.deal_status === 'won') report.won += 1;
+      if (row.deal_status === 'lost' && row.close_reason) report.close_reasons[row.close_reason] += 1;
+      const outcome = outreachOutcome(row);
+      if (outcome === null) continue;
       report.approached += 1;
-      report.messages += card.sent;
-      const classes = replyClasses.all(card.company_id).map((row) => row.classification);
-      const said = (list) => classes.some((value) => list.includes(value));
-      if (said(POSITIVE_REPLIES) || card.deal_status === 'won' || TALKED_STAGES.includes(card.deal_stage)) report.positive += 1;
-      else if (said(NEGATIVE_REPLIES) || (card.deal_status === 'lost' && ['not_interested', 'not_relevant'].includes(card.close_reason))) report.negative += 1;
-      else if (card.deal_status === 'lost') report.no_answer += 1;
-      else report.waiting += 1;
+      report.messages += row.sent;
+      report[outcome] += 1;
     }
     report.response_rate = report.approached === 0 ? null : Math.round(((report.positive + report.negative) / report.approached) * 100);
     res.json(report);
+  });
+
+  /**
+   * Segments (30.11.2026): which segments are stronger and the companies in each, ranked. The segment is the company's
+   * segment field (industry), else its sector. Strength combines the average score, the share approved in review and
+   * the share that said yes – each shown, so the ranking can be read; a part with no data yet is left out of the mix.
+   */
+  router.get('/research/segments', (req, res) => {
+    const scope = parseOptionalEnum(req.query.owner, 'owner', ['me', 'all']) ?? 'me';
+    if (scope === 'all' && !isAdmin(req.user)) throw forbidden('Admin role required');
+    const mine = scope === 'me' ? 'AND o.owner_id = ?' : '';
+    const params = scope === 'me' ? [req.user.id] : [];
+    const cards = withScores(db.prepare(`${CARD_LIST_SQL} WHERE o.status != 'deferred' AND ${NOT_BLOCKED_SQL} ${mine}`).all(...params), false);
+    const outreach = outreachRows(`1 = 1 ${mine}`, params);
+    const outcomes = new Map(outreach.map((row) => [row.id, outreachOutcome(row)]));
+    const wonIds = new Set(outreach.filter((row) => row.deal_status === 'won').map((row) => row.id));
+    const contact = db.prepare('SELECT full_name, job_title FROM contacts WHERE company_id = ? AND opted_out_at IS NULL ORDER BY verified DESC, id LIMIT 1');
+    const now = new Date();
+    const groups = new Map();
+    for (const card of cards) {
+      const segment = card.industry && card.industry !== 'unknown' ? card.industry : `sector:${card.sector ?? 'unknown'}`;
+      if (!groups.has(segment)) groups.set(segment, []);
+      groups.get(segment).push(card);
+    }
+    const percent = (part, whole) => (whole === 0 ? null : Math.round((part / whole) * 100));
+    const segments = [...groups].map(([segment, list]) => {
+      const active = list.filter((card) => card.status !== 'rejected');
+      const decided = list.filter((card) => ['accepted', 'rejected'].includes(card.status));
+      const approached = list.map((card) => outcomes.get(card.id)).filter((outcome) => outcome !== null && outcome !== undefined);
+      const avgScore = active.length === 0 ? null : Math.round(active.reduce((sum, card) => sum + card.score, 0) / active.length);
+      const approvedPct = percent(decided.filter((card) => card.status === 'accepted').length, decided.length);
+      const positivePct = percent(approached.filter((outcome) => outcome === 'positive').length, approached.length);
+      const parts = [[avgScore, 0.5], [approvedPct, 0.25], [positivePct, 0.25]].filter(([value]) => value !== null);
+      const weight = parts.reduce((sum, [, w]) => sum + w, 0);
+      return {
+        segment, companies: active.length, rejected: list.length - active.length, avg_score: avgScore, approved_pct: approvedPct,
+        positive_pct: positivePct, approached: approached.length,
+        won: list.filter((card) => wonIds.has(card.id)).length,
+        strength: weight === 0 ? 0 : Math.round(parts.reduce((sum, [value, w]) => sum + value * w, 0) / weight),
+        list: active.sort((a, b) => b.score - a.score).map((card) => ({
+          id: card.id, company_name: card.company_name, score: card.score, tier: card.tier, status: card.status, mandate_code: card.mandate_code,
+          stage: journeyFor(db, findById(db, 'opportunities', card.id), now)?.stage ?? null, outcome: outcomes.get(card.id) ?? null,
+          contact: contact.get(card.company_id) ?? null, business_need: card.business_need, target_country: card.target_country,
+        })),
+      };
+    }).sort((a, b) => b.strength - a.strength || b.companies - a.companies);
+    res.json(segments);
   });
 
   router.get('/research/metrics', (req, res) => {

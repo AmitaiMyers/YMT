@@ -1,9 +1,9 @@
-// "Don't suggest" list (research/blocked.js): any staff member can block a company – by hand, from a watch list or from
-// its card after an approach failed – and remove it again. Every change is audited.
+// Excluded companies (research/blocked.js): any staff member can exclude a company – by hand, from a watch list, when
+// closing it – classify it in their own words, and remove it again. Every change is audited.
 
 import { Router } from 'express';
 import { parseBody, parseId } from '../validate.js';
-import { findById, audit, transaction } from '../db.js';
+import { findById, update, audit, transaction } from '../db.js';
 import { badRequest } from '../http.js';
 import { normalizeDomain } from '../research/classification.js';
 import { blockCompany } from '../research/blocked.js';
@@ -11,7 +11,9 @@ import { assertCanSee } from '../research/access.js';
 
 const MAX_BLOCK_AT_ONCE = 500;
 const REASON = { type: 'text', max: 500 };
-const BLOCK_SPEC = { name: { type: 'string', required: true, max: 200 }, website: { type: 'string', max: 300 }, reason: REASON };
+const CATEGORY = { type: 'string', max: 100 };
+const BLOCK_SPEC = { name: { type: 'string', required: true, max: 200 }, website: { type: 'string', max: 300 }, category: CATEGORY, reason: REASON };
+const EDIT_SPEC = { category: CATEGORY, reason: REASON };
 const CARD_BLOCK_SPEC = { reason: REASON };
 const ENTRIES_BLOCK_SPEC = { entry_ids: { type: 'list', required: true, minItems: 1, maxItems: MAX_BLOCK_AT_ONCE }, reason: REASON };
 
@@ -35,7 +37,7 @@ export function blockedRoutes(db) {
   router.post('/blocked-companies', (req, res) => {
     const values = parseBody(BLOCK_SPEC, req.body);
     if (values.website !== null && normalizeDomain(values.website) === null) throw badRequest(`website "${values.website}" is not a web address`);
-    const id = blockCompany(db, { name: values.name, website: values.website, reason: values.reason, userId: req.user.id });
+    const id = blockCompany(db, { name: values.name, website: values.website, reason: values.reason, category: values.category, userId: req.user.id });
     res.status(201).json(findById(db, 'blocked_companies', id));
   });
 
@@ -63,6 +65,15 @@ export function blockedRoutes(db) {
       companyId: entry.company_id, name: entry.name, website: entry.website, reason: values.reason, userId: req.user.id,
     })));
     res.status(201).json({ blocked: new Set(ids).size });
+  });
+
+  /** The team's classification of an excluded company (typed by hand) and the reason. */
+  router.patch('/blocked-companies/:id', (req, res) => {
+    const block = findById(db, 'blocked_companies', parseId(req.params.id));
+    const changes = parseBody(EDIT_SPEC, req.body, { partial: true });
+    update(db, 'blocked_companies', block.id, changes);
+    audit(db, req.user.id, 'company.exclusion_edited', 'blocked_companies', block.id, JSON.stringify(changes));
+    res.json(findById(db, 'blocked_companies', block.id));
   });
 
   router.delete('/blocked-companies/:id', (req, res) => {

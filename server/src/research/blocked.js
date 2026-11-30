@@ -40,7 +40,7 @@ export function findBlock(db, { companyId = null, name, website = null, otherNam
  * that is already blocked returns the existing block. Call inside a transaction when blocking several.
  * @returns {number} the block id
  */
-export function blockCompany(db, { companyId = null, name, website = null, reason, userId }) {
+export function blockCompany(db, { companyId = null, name, website = null, reason, category = null, userId }) {
   const company = companyId !== null ? findById(db, 'companies', companyId)
     : (findExistingCompany(db, { website, name, hqCountry: 'Israel' }) ?? { company: null }).company;
   const existing = findBlock(db, { companyId: company ? company.id : null, name: company ? company.name : name, website: website ?? (company ? company.website : null) });
@@ -51,7 +51,7 @@ export function blockCompany(db, { companyId = null, name, website = null, reaso
   }
   const id = insert(db, 'blocked_companies', {
     company_id: company ? company.id : null, name: company ? company.name : name, name_key: normalizeName(company ? company.name : name),
-    domain: normalizeDomain(website ?? (company ? company.website : null)), reason, blocked_by: userId,
+    domain: normalizeDomain(website ?? (company ? company.website : null)), reason, category, blocked_by: userId,
   });
   audit(db, userId, 'company.blocked', 'blocked_companies', id, `${company ? company.name : name}${reason ? `: ${reason}` : ''}`);
   return id;
@@ -61,4 +61,20 @@ export function blockCompany(db, { companyId = null, name, website = null, reaso
 export function blockedNames(db) {
   return db.prepare('SELECT name, domain FROM blocked_companies ORDER BY id DESC LIMIT ?').all(MAX_NAMES_IN_PROMPT)
     .map((row) => (row.domain ? `${row.name} (${row.domain})` : row.name));
+}
+
+/** Companies the team judged not relevant: rejected in review, or closed without a deal as "not relevant". */
+const NOT_RELEVANT_SQL = `SELECT o.company_id, o.decision_note AS note, o.decided_by AS user_id FROM opportunities o WHERE o.status = 'rejected'
+  UNION SELECT d.company_id, d.close_note AS note, NULL AS user_id FROM deals d WHERE d.status = 'lost' AND d.close_reason = 'not_relevant'`;
+
+/**
+ * Once per database (30.11.2026): the companies already rejected or closed as not relevant join the excluded list, so it
+ * holds every not-relevant company. Later ones join when they are rejected or closed. A marker keeps removals removed.
+ */
+export function backfillExcluded(db) {
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'excluded_backfill'").get()) return;
+  for (const row of db.prepare(NOT_RELEVANT_SQL).all()) {
+    blockCompany(db, { companyId: row.company_id, name: null, reason: row.note, userId: row.user_id });
+  }
+  insert(db, 'settings', { key: 'excluded_backfill', value: new Date().toISOString() });
 }

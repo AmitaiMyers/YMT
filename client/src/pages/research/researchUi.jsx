@@ -21,9 +21,14 @@ export function RunStatus({ status }) {
 }
 
 /** "74 · B": the 0–100 score and its tier (A ≥ 80, B ≥ 65); text carries the meaning, the tone only supports it. */
+/** The score as one number (out of 100); the colour follows the tier, which is spelled out on hover. */
 export function ScoreBadge({ score, tier }) {
   const { t } = useI18n();
-  return <StatusBadge tone={statusTone('tier', tier)}><span className="tabular whitespace-nowrap" dir="ltr">{t('score.badge', { score, tier })}</span></StatusBadge>;
+  return (
+    <span title={t('score.badgeHint', { score, tier })}>
+      <StatusBadge tone={statusTone('tier', tier)}><span className="tabular whitespace-nowrap" dir="ltr">{score}</span></StatusBadge>
+    </span>
+  );
 }
 
 export function FlagBadges({ flags }) {

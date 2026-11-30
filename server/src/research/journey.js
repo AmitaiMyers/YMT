@@ -44,15 +44,26 @@ export function journeyFor(db, opportunity, now = new Date()) {
   }
 
   const deal = db.prepare('SELECT * FROM deals WHERE opportunity_id = ?').get(opportunity.id) ?? null;
-  const current = openJourney(db, opportunity, deal, now);
+  const current = { ...openJourney(db, opportunity, deal, now), skipped: skippedSteps(db, opportunity, deal) };
   if (deal && deal.status !== 'open') {
     // "reached": the step the work really got to before closing, so the bar does not claim replies or meetings that never were.
     return {
-      stage: 'closed', reached: current.stage, since: deal.closed_at ?? deal.created_at,
+      stage: 'closed', reached: current.stage, skipped: current.skipped, since: deal.closed_at ?? deal.created_at,
       next: { kind: 'done', outcome: deal.status, reason: deal.close_reason, note: deal.close_note, deal_id: deal.id },
     };
   }
   return current;
+}
+
+/**
+ * The steps that did not really happen, so the bar does not mark them done when a company was moved on by hand or
+ * imported at a later step: no message sent, no reply, no meeting.
+ */
+function skippedSteps(db, opportunity, deal) {
+  const sent = db.prepare("SELECT 1 FROM approvals WHERE opportunity_id = ? AND status = 'sent' LIMIT 1").get(opportunity.id);
+  const replied = db.prepare('SELECT 1 FROM replies WHERE company_id = ? LIMIT 1').get(opportunity.company_id);
+  const met = db.prepare("SELECT 1 FROM meetings WHERE status != 'cancelled' AND (deal_id = ? OR company_id = ?) LIMIT 1").get(deal ? deal.id : null, opportunity.company_id);
+  return [...(sent ? [] : ['message', 'waiting']), ...(replied ? [] : ['replied']), ...(met ? [] : ['meeting'])];
 }
 
 /** Where a card stands while its deal is open (also used to tell how far a closed one got). */

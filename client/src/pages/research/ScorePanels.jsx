@@ -6,7 +6,6 @@ import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useAction } from '../../hooks/useApi.js';
 import { post } from '../../api.js';
 import { Card, Button, ErrorBox, Table, ExternalLink, Badge } from '../../ui/index.js';
-import { ScoreBadge } from './researchUi.jsx';
 
 const PART_ORDER = ['subsector', 'trigger', 'decision_maker', 'service', 'evidence'];
 // The label prefix of each part's level (levels are codes from the server).
@@ -51,9 +50,11 @@ export function ScorePanel({ card, canAct, onChanged }) {
   return (
     <Card title={t('score.title')}>
       <div className="flex flex-wrap items-center gap-2">
-        <ScoreBadge score={score.total} tier={score.tier} />
+        <span className="text-2xl font-bold tabular text-fg">{t('score.outOf', { score: score.total })}</span>
         {!score.has_trigger && <Badge tone="neutral">{t('score.noTrigger')}</Badge>}
       </div>
+      {/* Plain words first: what the score means and what each part checks (30.11.2026). */}
+      <p className="mt-2 text-[13px] text-muted">{t('score.explainTotal')}</p>
       <dl className="mt-3 divide-y divide-border text-sm">
         {PART_ORDER.map((key) => {
           const part = score.parts[key];
@@ -62,7 +63,8 @@ export function ScorePanel({ card, canAct, onChanged }) {
             <div key={key} className="flex items-start justify-between gap-3 py-2">
               <dt>
                 <span className="block font-medium text-fg">{t(`score.part.${key}`)}</span>
-                <span className="block text-[13px] text-muted">{t(`${LEVEL_PREFIX[key]}.${part.level}`)}{age ? ` · ${age}` : ''}</span>
+                <span className="block text-[12.5px] text-subtle">{t(`score.explain.${key}`)}</span>
+                <span className="block text-[13px] text-muted">{t('score.here')}: {t(`${LEVEL_PREFIX[key]}.${part.level}`)}{age ? ` · ${age}` : ''}</span>
               </dt>
               <dd className="tabular shrink-0 text-muted">{t('score.points', { points: part.points, max: part.max })}</dd>
             </div>
