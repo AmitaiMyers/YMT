@@ -5,7 +5,7 @@
 
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Play, Bot, Sparkles, Download, Upload, ListChecks, Check, X } from 'lucide-react';
+import { Play, Bot, Sparkles, Download, Upload, ListChecks, Check, X, Trash2 } from 'lucide-react';
 import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useLoad, useAction } from '../../hooks/useApi.js';
 import { toQuery, post, get } from '../../api.js';
@@ -200,6 +200,20 @@ function useRunSelected(onDone) {
   });
 }
 
+/** "Delete N companies": the chosen cards' companies with everything they hold, e.g. before loading a fresh file. */
+function useDeleteSelected(onDone) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const confirm = useConfirm();
+  return useAction(async (ids) => {
+    const ok = await confirm({ title: t('flow.deleteTitle', { count: ids.length }), body: t('flow.deleteBody'), confirmLabel: t('flow.deleteConfirm'), tone: 'danger' });
+    if (!ok) return;
+    const { deleted } = await post('/opportunities/delete-companies', { opportunity_ids: ids.map(String) });
+    toast({ title: t('flow.deleted', { count: deleted }) });
+    onDone();
+  });
+}
+
 export function FlowPage() {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -216,6 +230,7 @@ export function FlowPage() {
   const exportCsv = useExportCsv();
   const stopSelecting = () => { setSelecting(false); selection.clear(); };
   const runSelected = useRunSelected(() => { stopSelecting(); result.reload(); });
+  const deleteSelected = useDeleteSelected(() => { stopSelecting(); result.reload(); });
   const afterImport = useAction(async (imported) => {
     const list = await get(`/watch-lists/${imported.id}`);
     setImporting(false);
@@ -257,11 +272,15 @@ export function FlowPage() {
           <span className="text-muted">{t('flow.selectHint')}</span>
           <span className="ms-auto flex flex-wrap gap-2">
             <Button variant="ghost" onClick={selection.clear} disabled={selection.size === 0} disabledReason={t('flow.nothingSelected')}>{t('flow.clearSelection')}</Button>
+            <Button variant="secondary" icon={Trash2} loading={deleteSelected.busy} disabled={selection.size === 0} disabledReason={t('flow.nothingSelected')} onClick={() => deleteSelected.run(selection.ids)}>
+              {t('flow.deleteSelected', { count: selection.size })}
+            </Button>
             <Button icon={Bot} loading={runSelected.busy} disabled={selection.size === 0} disabledReason={t('flow.nothingSelected')} onClick={() => runSelected.run(selection.ids)}>
               {t('flow.runSelected', { count: selection.size })}
             </Button>
           </span>
           {runSelected.error && <div className="w-full"><ErrorBox message={runSelected.error} /></div>}
+          {deleteSelected.error && <div className="w-full"><ErrorBox message={deleteSelected.error} /></div>}
         </div>
       )}
       <Loaded result={result} skeleton={<SkeletonRows rows={6} />}>
@@ -291,7 +310,7 @@ export function FlowPage() {
           }}
         />
       )}
-      {importing && <ImportListDialog open onClose={() => setImporting(false)} onImported={(imported) => afterImport.run(imported)} />}
+      {importing && <ImportListDialog open destination="flow" onClose={() => setImporting(false)} onImported={(imported) => afterImport.run(imported)} />}
       {sending && (
         <SendToReviewDialog
           list={sending.list}

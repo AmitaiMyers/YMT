@@ -135,6 +135,8 @@ const COLUMNS = [
   ['Deal closed on', (r) => (r.deal ? r.deal.closed_at : '')],
   ['Deal stage', (r) => (r.deal ? r.deal.stage : '')],
   ['Deal status', (r) => (r.deal ? r.deal.status : '')],
+  ['Close reason', (r) => (r.deal ? r.deal.close_reason : '')],
+  ['Close note', (r) => (r.deal ? r.deal.close_note : '')],
   ['Messages sent', (r) => r.messages.filter((m) => m.status === 'sent').length],
   ['Messages', (r) => r.messages.map((m) => join([m.kind, m.channel, m.status, m.sent_at ?? m.created_at, m.subject])).join(LIST)],
   ['Replies', (r) => r.replies.map((p) => join([p.received_at, p.channel, p.classification, p.subject, p.summary])).join(LIST)],

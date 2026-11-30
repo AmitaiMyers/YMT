@@ -2,10 +2,12 @@
 // choose the encoding (CSV only), map the columns, preview, import.
 // Creates a new watch list, or adds to an existing one when `list` is given. Duplicates are skipped by the server.
 // Company-card columns (this CRM's full export, shared/cardColumns.js) are kept with each company, so "Send to review"
-// can rebuild its card. Large files go up in chunks to stay under the server's request size limit.
+// can rebuild its card; plain columns (stage, close reason, touch dates, contact – shared/simpleColumns.js) are turned
+// into those. A row the dialog cannot read is left out with the reason and the company's name; the rest go in.
+// Large files go up in chunks to stay under the server's request size limit.
 
 import { useMemo, useState } from 'react';
-import { Upload, X } from 'lucide-react';
+import { Upload, X, FileDown } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nProvider.jsx';
 import { useAction } from '../../hooks/useApi.js';
 import { post } from '../../api.js';
@@ -13,10 +15,23 @@ import { Dialog, Button, IconButton, ErrorBox, Table, Notice, FilePicker } from 
 import { FieldRow, FieldInput } from '../../components/EntityForm.jsx';
 import { readRows, isExcel, SPREADSHEET_ACCEPT } from '../../lib/spreadsheet.js';
 import { CARD_COLUMN_NAMES } from '../../../../shared/cardColumns.js';
+import { simpleColumnsOf, simpleCardData, TEMPLATE_ROWS } from '../../../../shared/simpleColumns.js';
+import { toCsv } from '../../../../shared/csv.js';
 
 const ENCODINGS = ['utf-8', 'windows-1255'];
 const UPLOAD_CHUNK = 200; // rows per request: full-export rows are large
 const TARGETS = ['name', 'website', 'country', 'notes'];
+const WEBSITE_RE = /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}(\/\S*)?$/i;
+
+/** The template file (Hebrew headers, one example row), with a BOM so Excel shows Hebrew. */
+function downloadTemplate() {
+  const blob = new Blob([`\uFEFF${toCsv(TEMPLATE_ROWS[0], TEMPLATE_ROWS.slice(1))}`], { type: 'text/csv;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'ymt-companies-template.csv';
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
 // Header words that suggest a column, in English and Hebrew. Exact headers of Apollo and Lusha company exports
 // ("Company", "Company Name", "Website", "Company Domain", "Company Country") are tried first, so a person's
 // "First Name" or "Country" column is not picked by mistake.
@@ -44,7 +59,7 @@ function guessMapping(header) {
   }));
 }
 
-export function ImportListDialog({ open, list = null, onClose, onImported }) {
+export function ImportListDialog({ open, list = null, destination = 'list', onClose, onImported }) {
   const { t } = useI18n();
   const [file, setFile] = useState(null);
   const [encoding, setEncoding] = useState('utf-8');
@@ -75,11 +90,20 @@ export function ImportListDialog({ open, list = null, onClose, onImported }) {
   })).filter((row) => row.name !== null) : []), [body, mapping]);
   const kept = mapped.filter((row) => !removed.has(row.key));
   const cardColumns = header.map((title, index) => [String(title).trim(), index]).filter(([title]) => CARD_COLUMN_NAMES.includes(title));
-  const cardDataOf = (row) => {
-    const values = cardColumns.map(([title, index]) => [title, String(row[index] ?? '').trim()]).filter(([, value]) => value !== '');
-    return values.length === 0 ? null : Object.fromEntries(values);
+  const simpleColumns = simpleColumnsOf(header);
+  /** The card columns of a row (exact ones and the plain ones translated), or the reason it cannot go in. */
+  const readRow = (row) => {
+    if (row.website !== null && !WEBSITE_RE.test(row.website.trim())) return { problem: { code: 'website', value: row.website } };
+    const exact = Object.fromEntries(cardColumns.map(([title, index]) => [title, String(body[row.key][index] ?? '').trim()]).filter(([, value]) => value !== ''));
+    const simple = simpleCardData(simpleColumns, body[row.key]);
+    if (simple.problem) return { problem: simple.problem };
+    const cardData = { ...exact, ...simple.cardData };
+    return { cardData: Object.keys(cardData).length === 0 ? null : cardData, problem: null };
   };
-  const entries = kept.map((row) => ({ ...Object.fromEntries(TARGETS.map((target) => [target, row[target]])), card_data: cardDataOf(body[row.key]) }));
+  const rowsRead = kept.map((row) => ({ row, ...readRow(row) }));
+  const problems = rowsRead.filter((item) => item.problem !== null);
+  const entries = rowsRead.filter((item) => item.problem === null)
+    .map(({ row, cardData }) => ({ ...Object.fromEntries(TARGETS.map((target) => [target, row[target]])), card_data: cardData }));
   const leaveOut = (key) => setRemoved((previous) => new Set(previous).add(key));
 
   const submit = useAction(async () => {
@@ -101,8 +125,16 @@ export function ImportListDialog({ open, list = null, onClose, onImported }) {
   const columnOptions = header.map((title, index) => ({ value: String(index), label: title || t('watch.column', { n: index + 1 }) }));
   const ready = entries.length > 0 && (list || name.trim() !== '');
   return (
-    <Dialog open={open} onClose={onClose} title={list ? t('watch.importMore', { name: list.name }) : t('watch.import')} description={t('watch.importHint')} width="max-w-3xl">
+    <Dialog
+      open={open} onClose={onClose} width="max-w-3xl"
+      title={list ? t('watch.importMore', { name: list.name }) : destination === 'flow' ? t('watch.importToFlow') : t('watch.import')}
+      description={destination === 'flow' ? t('watch.importToFlowHint') : t('watch.importHint')}
+    >
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); submit.run(); }}>
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+          <span>{t('watch.templateHint')}</span>
+          <Button variant="ghost" size="sm" icon={FileDown} onClick={downloadTemplate}>{t('watch.template')}</Button>
+        </p>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <FieldRow field={{ name: 'file', label: t('watch.file'), required: true }} inputId="watch-file">
             <FilePicker id="watch-file" accept={SPREADSHEET_ACCEPT} file={file} onFile={(nextFile) => readFile(nextFile, encoding)} />
@@ -147,6 +179,19 @@ export function ImportListDialog({ open, list = null, onClose, onImported }) {
         {mapping && (
           <div>
             {cardColumns.length > 0 && <Notice tone="info">{t('watch.cardColumnsFound', { count: cardColumns.length })}</Notice>}
+            {Object.keys(simpleColumns).length > 0 && (
+              <Notice tone="info">{t('watch.simpleColumnsFound', { columns: Object.values(simpleColumns).map((index) => header[index]).join(', ') })}</Notice>
+            )}
+            {problems.length > 0 && (
+              <Notice tone="signal">
+                <strong>{t('watch.problemRows', { count: problems.length })}</strong>
+                <ul className="mt-1 list-disc ps-5">
+                  {problems.map(({ row, problem }) => (
+                    <li key={row.key}><bdi>{row.name}</bdi>: {t(`importProblem.${problem.code}`, { value: problem.value ?? '' })}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
             <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
               <span>{t('watch.preview', { count: entries.length })}</span>
               {removed.size > 0 && (

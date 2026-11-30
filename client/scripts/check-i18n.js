@@ -71,6 +71,7 @@ const DYNAMIC_KEYS = {
   'journey.state': ['done', 'current', 'todo', 'lost', 'skipped'],
   // Closing a company (30.11.2026)
   closeReason: [...enums.CLOSE_REASONS, 'unknown'],
+  importProblem: ['stage', 'close_reason', 'date', 'channel', 'touch_without_contact', 'website'],
   'approval.sendConfirm': enums.OUTREACH_CHANNELS, 'toast.sentVia': enums.OUTREACH_CHANNELS, 'auth.hero': ['find', 'approve', 'close'],
 };
 

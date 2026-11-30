@@ -90,6 +90,7 @@ function assertProgress(progress) {
   if (status === 'deferred' && progress.defer_until === null) throw badRequest('Card status "deferred" needs a Come back on date');
   const dealGiven = progress.deal_stage !== null || progress.deal_status !== null;
   if (dealGiven && status !== 'accepted') throw badRequest('A deal stage or status needs Card status "accepted"');
+  if (progress.close_reason !== null && progress.deal_status !== 'lost') throw badRequest('Close reason needs Deal status "lost"');
   if (progress.next_step === null && progress.next_step_date !== null) throw badRequest('Next step date needs a Next step');
 }
 
@@ -198,11 +199,10 @@ function sendEntry(db, { entry, list, chosenMandate, user, today }) {
   const mandate = mandateByCode(db, data.card.mandate_code) ?? chosenMandate;
   if (mandate !== null && mandate.current_version_id === null) throw badRequest(`Agent ${mandate.code} has no criteria yet`);
   const version = mandate === null ? null : findVersion(db, mandate.current_version_id);
-  const targetCountry = data.card.target_country ?? (version ? version.target_countries[0] : null);
-  const needType = data.card.need_type ?? (version ? version.need_types[0] : null);
-  if (targetCountry === null || needType === null) {
-    throw badRequest(`${entry.name}: needs a Target country and Need type in the file, or an agent to take them from`);
-  }
+  // Without them in the file or an agent to take them from, the card says so (no market yet, need "other") rather than
+  // keeping the company out: a plain company file loads as it is.
+  const targetCountry = data.card.target_country ?? (version ? version.target_countries[0] : '');
+  const needType = data.card.need_type ?? (version ? version.need_types[0] : 'other');
 
   const companyId = saveCompany(db, entry, data, found);
   saveAliases(db, companyId, data.aliases);
@@ -245,6 +245,16 @@ function contactFor(db, companyId, contactName, what, companyName) {
   throw badRequest(`${companyName}: ${what} needs ${contacts.length === 0 ? 'a contact' : 'a contact_name (the company has several contacts)'}`);
 }
 
+const CHANNEL_NAMES_HE = { email: 'מייל', linkedin: 'לינקדאין', whatsapp: 'וואטסאפ' };
+
+/** The text of a message logged on import (its words were not in the file), in the contact's language. */
+function importedMessageNote(message, language) {
+  const date = message.sent_at.slice(0, 10);
+  return language === 'he'
+    ? `נשלח מחוץ למערכת (${CHANNEL_NAMES_HE[message.channel]}) ב-${date}; נרשם בייבוא.`
+    : `Sent outside the CRM (${message.channel}) on ${date}; logged on import.`;
+}
+
 const RECIPIENT = { email: ['recipient_email', 'email'], linkedin: ['recipient_linkedin', 'linkedin_url'], whatsapp: ['recipient_phone', 'phone'] };
 
 /** Put a new card at the step the file says it reached. Nothing is sent: messages are logged as already sent. */
@@ -266,7 +276,10 @@ function applyProgress(db, { opportunityId, companyName, progress, user }) {
     update(db, 'deals', dealId, { stage: progress.deal_stage, stage_changed_at: decidedAt });
   }
   if (dealId !== null && progress.deal_status !== null && progress.deal_status !== 'open') {
-    update(db, 'deals', dealId, { status: progress.deal_status, closed_at: decidedAt });
+    update(db, 'deals', dealId, {
+      status: progress.deal_status, closed_at: decidedAt,
+      close_reason: progress.deal_status === 'lost' ? progress.close_reason : null, close_note: progress.close_note,
+    });
   }
   for (const message of progress.messages) {
     const contact = contactFor(db, opportunity.company_id, message.contact_name, 'a sent message', companyName);
@@ -274,7 +287,7 @@ function applyProgress(db, { opportunityId, companyName, progress, user }) {
     insert(db, 'approvals', {
       kind: message.kind, channel: message.channel, opportunity_id: opportunityId, company_id: opportunity.company_id, deal_id: dealId,
       contact_id: contact.id, language: contact.preferred_language, subject: message.subject,
-      content: message.content ?? `Sent outside the CRM (${message.channel}) on ${message.sent_at.slice(0, 10)}; logged on import.`,
+      content: message.content ?? importedMessageNote(message, contact.preferred_language),
       [recipientColumn]: contact[contactColumn], status: 'sent', created_by: user.id, created_at: message.sent_at,
       reviewed_by: user.id, reviewed_at: message.sent_at, sent_by: user.id, sent_at: message.sent_at,
     });

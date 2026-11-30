@@ -398,6 +398,29 @@ export function researchRoutes(db, { ai }) {
     res.status(201).json(findById(db, 'research_runs', queueCardResearch(opportunity, req.user.id)));
   });
 
+  /**
+   * Delete the companies of cards chosen on the board, with everything they hold (cards, contacts, deals, messages,
+   * meetings) – e.g. before loading an up-to-date file (Tomer's request 35). Admins, or the owner of every card involved.
+   */
+  router.post('/opportunities/delete-companies', (req, res) => {
+    const { opportunity_ids: ids } = parseBody(BATCH_RESEARCH_SPEC, req.body);
+    const companyIds = [...new Set(ids.map((id) => {
+      if (!/^[1-9]\d*$/.test(id)) throw badRequest('opportunity_ids must be card ids');
+      return findById(db, 'opportunities', Number(id)).company_id;
+    }))];
+    for (const companyId of companyIds) {
+      for (const card of db.prepare('SELECT * FROM opportunities WHERE company_id = ?').all(companyId)) assertCanSee(req.user, card);
+    }
+    transaction(db, () => {
+      for (const companyId of companyIds) {
+        const company = findById(db, 'companies', companyId);
+        db.prepare('DELETE FROM companies WHERE id = ?').run(companyId);
+        audit(db, req.user.id, 'company.deleted', 'companies', companyId, company.name);
+      }
+    });
+    res.json({ deleted: companyIds.length });
+  });
+
   /** "Run agent" on several cards chosen on the lead-flow board; cards that cannot run now are skipped with the reason. */
   router.post('/opportunities/research', (req, res) => {
     const { opportunity_ids: ids } = parseBody(BATCH_RESEARCH_SPEC, req.body);

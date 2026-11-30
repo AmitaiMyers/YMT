@@ -6,7 +6,7 @@
 
 import {
   NEED_TYPES, RELATIONSHIP_ROLES, JUDGE_VERDICTS, TRIGGER_KINDS, SUBSECTOR_FITS, OPPORTUNITY_FLAGS, ISRAEL_CONNECTIONS,
-  BUSINESS_MODELS, SECTORS, CUSTOMER_TYPES, REVENUE_BASES, EXPORT_PROOFS, OPPORTUNITY_STATUSES, REJECT_REASONS, DEAL_STATUSES,
+  BUSINESS_MODELS, SECTORS, CUSTOMER_TYPES, REVENUE_BASES, EXPORT_PROOFS, OPPORTUNITY_STATUSES, REJECT_REASONS, DEAL_STATUSES, CLOSE_REASONS,
 } from './enums.js';
 
 export const LIST_SEPARATOR = ' | ';
@@ -82,6 +82,8 @@ export const CARD_COLUMNS = {
   'Come back on': { to: 'progress', column: 'defer_until', type: 'date' },
   'Deal stage': { to: 'progress', column: 'deal_stage', ...text(40) },
   'Deal status': { to: 'progress', column: 'deal_status', ...choice(DEAL_STATUSES) },
+  'Close reason': { to: 'progress', column: 'close_reason', ...choice(CLOSE_REASONS) },
+  'Close note': { to: 'progress', column: 'close_note', ...text(1000) },
   [MESSAGES_COLUMN]: { to: 'progress', column: 'messages', ...text(100_000) },
   [MEETINGS_COLUMN]: { to: 'progress', column: 'meetings', ...text(50_000) },
   'Next step': { to: 'progress', column: 'next_step', ...text(1000) },

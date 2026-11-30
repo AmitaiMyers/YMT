@@ -268,7 +268,7 @@ test('"Run agent" on several cards from the board: each queued once; cards that 
   assert.deepEqual(ids.map((id) => db.prepare('SELECT status FROM research_runs WHERE opportunity_id = ? ORDER BY id DESC').get(id).status), ['done', 'done']);
 });
 
-test('no agent needed to load companies: the file\'s own fields are enough; an agent is only for later runs', async () => {
+test('no agent needed to load companies; an agent is only for later runs', async () => {
   const created = await call('shir', 'POST', '/watch-lists', { name: 'No agent', entries: [
     { name: 'Free Co', website: 'https://free.example', card_data: { 'Target country': 'India', 'Need type': 'market_entry_distribution', 'Card status': 'accepted' } },
     { name: 'Bare Co', website: 'https://bare.example' },
@@ -276,10 +276,58 @@ test('no agent needed to load companies: the file\'s own fields are enough; an a
   const entries = (await call('shir', 'GET', `/watch-lists/${created.data.id}`)).data.entries;
   const sent = await call('shir', 'POST', `/watch-lists/${created.data.id}/send-to-review`, { entry_ids: entries.map((entry) => String(entry.id)) });
   assert.equal(sent.status, 200, sent.data.error);
-  assert.equal(sent.data.created.length, 1);
-  assert.deepEqual(sent.data.skipped.map((row) => row.reason), ['Bare Co: needs a Target country and Need type in the file, or an agent to take them from']);
+  assert.equal(sent.data.created.length, 2);
+  assert.deepEqual([cardOf('Bare Co').target_country, cardOf('Bare Co').need_type, cardOf('Bare Co').mandate_id], ['', 'other', null]);
   const free = cardOf('Free Co');
   assert.deepEqual([free.mandate_id, free.status], [null, 'accepted']);
   assert.equal((await call('shir', 'GET', `/opportunities/${free.id}`)).data.journey.stage, 'approved');
   assert.equal(db.prepare('SELECT 1 FROM research_runs WHERE opportunity_id = ?').get(free.id), undefined); // nothing ran
+});
+
+test('plain columns (Hebrew or English) become the card columns; unreadable values are reported, not imported', async () => {
+  const { simpleColumnsOf, simpleCardData, readDate } = await import('../../shared/simpleColumns.js');
+  const header = ['חברה', 'שלב', 'סיבת סגירה', 'איש קשר', 'מייל', 'פנייה 1', 'פנייה 2', 'ערוץ', 'צעד הבא', 'תאריך צעד הבא'];
+  const columns = simpleColumnsOf(header);
+  const read = (row) => simpleCardData(columns, row);
+  const waiting = read(['A', 'ממתינים לתשובה', '', 'דנה', 'dana@a.example', '14/09/2026', '24.9.2026', 'מייל', 'תזכורת', '5/10/2026']);
+  assert.equal(waiting.problem, null);
+  assert.deepEqual([waiting.cardData['Card status'], waiting.cardData['Deal stage'], waiting.cardData['Next step date']], ['accepted', 'outreach', '2026-10-05']);
+  assert.deepEqual(JSON.parse(waiting.cardData['Messages (data)']).map((m) => [m.kind, m.channel, m.sent_at]),
+    [['first_approach', 'email', '2026-09-14T06:00:00Z'], ['approach_followup', 'email', '2026-09-24T06:00:00Z']]);
+  const lost = read(['B', 'נסגר', 'אין מענה', '', '', '', '', '', '', '']);
+  assert.deepEqual([lost.cardData['Deal status'], lost.cardData['Close reason']], ['lost', 'no_answer']);
+  assert.equal(read(['C', 'Quote', '', '', '', '', '', '', '', '']).cardData['Deal stage'], 'proposal');
+  assert.deepEqual(read(['D', 'בערך', '', '', '', '', '', '', '', '']).problem, { code: 'stage', value: 'בערך' });
+  assert.deepEqual(read(['E', '', '', '', '', '31/31/2026', '', '', '', '']).problem, { code: 'date', value: '31/31/2026' });
+  assert.deepEqual(read(['F', '', '', '', '', '14/09/2026', '', 'מייל', '', '']).problem, { code: 'touch_without_contact' });
+  assert.equal(readDate('2026-09-14'), '2026-09-14');
+
+  // What the dialog sends is accepted by the server and lands at the stage.
+  const created = await call('shir', 'POST', '/watch-lists', { name: 'Plain file', entries: [
+    { name: 'Plain Lost Co', website: 'https://plainlost.example', card_data: { ...lost.cardData, 'Target country': 'India', 'Need type': 'market_entry_distribution' } },
+  ] });
+  assert.equal(created.status, 201, created.data.error);
+  const entry = (await call('shir', 'GET', `/watch-lists/${created.data.id}`)).data.entries[0];
+  const sent = await call('shir', 'POST', `/watch-lists/${created.data.id}/send-to-review`, { entry_ids: [String(entry.id)] });
+  assert.equal(sent.data.created.length, 1, JSON.stringify(sent.data));
+  const journey = (await call('shir', 'GET', `/opportunities/${cardOf('Plain Lost Co').id}`)).data.journey;
+  assert.deepEqual([journey.stage, journey.next.outcome, journey.next.reason], ['closed', 'lost', 'no_answer']);
+});
+
+test('companies chosen on the board can be deleted with everything they hold, by their owner', async () => {
+  const id = cardOf('Plain Lost Co').id;
+  const companyId = cardOf('Plain Lost Co').company_id;
+  const deleted = await call('shir', 'POST', '/opportunities/delete-companies', { opportunity_ids: [String(id)] });
+  assert.equal(deleted.status, 200, deleted.data.error);
+  assert.equal(deleted.data.deleted, 1);
+  assert.equal(db.prepare('SELECT 1 FROM companies WHERE id = ?').get(companyId), undefined);
+  assert.equal(db.prepare('SELECT 1 FROM deals WHERE company_id = ?').get(companyId), undefined);
+  // Another owner's company cannot be deleted by a member.
+  const tomCard = insert(db, 'opportunities', {
+    company_id: insert(db, 'companies', { name: 'Tom Co', industry: 'x', country: 'Israel' }), owner_id: db.prepare("SELECT id FROM users WHERE username = 'tom'").get().id,
+    relationship_role: 'client', target_country: 'India', need_type: 'market_entry_distribution', business_need: 'x',
+    evidence_source_id: insert(db, 'sources', { url: 'https://news.example/tomco', kind: 'web' }), evidence_date: '2026-11-01', evidence_quote: 'q',
+    status: 'draft', flags: '[]', unknowns: '[]',
+  });
+  assert.equal((await call('shir', 'POST', '/opportunities/delete-companies', { opportunity_ids: [String(tomCard)] })).status, 403);
 });

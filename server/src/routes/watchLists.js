@@ -18,7 +18,7 @@ const ENTRY_SPEC = {
   name: { type: 'string', required: true, max: 200 },
   website: { type: 'string', max: 300 },
   country: { type: 'string', max: 100 },
-  notes: { type: 'string', max: 300 },
+  notes: { type: 'text', max: 5000 }, // Tomer's request 26: long notes are kept
 };
 
 const SEND_SPEC = {
