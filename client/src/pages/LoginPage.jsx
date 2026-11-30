@@ -22,11 +22,13 @@ export function LoginPage() {
   return (
     <main className="grid min-h-dvh bg-canvas lg:grid-cols-[1.1fr_1fr]">
       <section aria-label={t('auth.brandPanel')} className="brand-hero relative flex flex-col justify-between overflow-hidden p-6 pt-[max(1.5rem,env(safe-area-inset-top))] lg:p-12">
-        <div className="flex items-center gap-3">
+        {/* The logo as a large, soft background mark behind the panel's content (30.11.2026). */}
+        <img src="/brand/ymt-mark.svg" alt="" aria-hidden="true" className="login-mark pointer-events-none absolute start-1/2 top-[42%] w-[85%] max-w-[760px] -translate-x-1/2 -translate-y-1/2 rtl:translate-x-1/2 opacity-30 lg:opacity-40" />
+        <div className="relative flex items-center gap-3">
           <img src="/brand/ymt-mark.svg" alt="" className="h-12 w-auto drop-shadow-sm lg:h-14" />
           <span className="text-3xl font-black tracking-tight text-[#0B1B33] lg:text-4xl">YMT</span>
         </div>
-        <div className="mt-8 hidden max-w-md rounded-[16px] bg-white/75 p-6 shadow-e2 backdrop-blur-md lg:block">
+        <div className="relative mt-8 hidden max-w-md rounded-[16px] bg-white/75 p-6 shadow-e2 backdrop-blur-md lg:block">
           <p className="text-2xl font-bold leading-snug text-[#0B1B33]">{t('auth.heroTitle')}</p>
           <ol className="mt-5 space-y-3">
             {FLOW.map(([key, Icon], index) => (
@@ -38,11 +40,12 @@ export function LoginPage() {
           </ol>
         </div>
       </section>
-      <div className="flex items-center justify-center p-4 sm:p-8">
+      <div className="relative flex items-center justify-center overflow-hidden p-4 sm:p-8">
+        <img src="/brand/ymt-mark.svg" alt="" aria-hidden="true" className="pointer-events-none absolute -bottom-16 -end-24 w-[70%] max-w-[560px] opacity-[0.07]" />
         <form
           noValidate
           onSubmit={(event) => { event.preventDefault(); run(username, password); }}
-          className="animate-rise w-full max-w-sm rounded-[16px] bg-surface p-6 shadow-e3 sm:p-8"
+          className="animate-rise relative w-full max-w-sm rounded-[16px] bg-surface p-6 shadow-e3 sm:p-8"
         >
           <div className="mb-8 flex items-start justify-between gap-4">
             <div>
