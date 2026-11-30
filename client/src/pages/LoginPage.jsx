@@ -23,7 +23,7 @@ export function LoginPage() {
     <main className="grid min-h-dvh bg-canvas lg:grid-cols-[1.1fr_1fr]">
       <section aria-label={t('auth.brandPanel')} className="brand-hero relative flex flex-col justify-between overflow-hidden p-6 pt-[max(1.5rem,env(safe-area-inset-top))] lg:p-12">
         <div className="flex items-center gap-3">
-          <img src="/brand/ymt-mark.svg" alt="" className="h-12 w-12 drop-shadow-sm lg:h-14 lg:w-14" />
+          <img src="/brand/ymt-mark.svg" alt="" className="h-12 w-auto drop-shadow-sm lg:h-14" />
           <span className="text-3xl font-black tracking-tight text-[#0B1B33] lg:text-4xl">YMT</span>
         </div>
         <div className="mt-8 hidden max-w-md rounded-[16px] bg-white/75 p-6 shadow-e2 backdrop-blur-md lg:block">

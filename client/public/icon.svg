@@ -1,14 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <linearGradient id="b" x1="0.2" y1="0.3" x2="0.8" y2="1"><stop offset="0" stop-color="#29B6F6"/><stop offset="0.55" stop-color="#1E88E5"/><stop offset="1" stop-color="#0D47A1"/></linearGradient>
-    <linearGradient id="g" x1="0.3" y1="0" x2="0.5" y2="1"><stop offset="0" stop-color="#9CCC65"/><stop offset="1" stop-color="#43A047"/></linearGradient>
-    <clipPath id="d"><path d="M33 4 C27 15 15 27 15 40 A18 18 0 0 0 51 40 C51 27 39 15 33 4 Z"/></clipPath>
-  </defs>
+  <!-- App icon: the YMT mark (brand/ymt-mark.svg) on a white rounded square. -->
   <rect width="512" height="512" rx="112" fill="#FFFFFF"/>
-  <g transform="translate(64 40) scale(6)">
-    <g transform="rotate(-28 33 37)"><ellipse cx="33" cy="37" rx="25" ry="8.5" fill="none" stroke="#4FC3F7" stroke-width="3.2"/></g>
-    <path d="M33 4 C27 15 15 27 15 40 A18 18 0 0 0 51 40 C51 27 39 15 33 4 Z" fill="url(#b)"/>
-    <g clip-path="url(#d)"><path d="M0 0 H64 V20 L0 46 Z" fill="url(#g)"/></g>
-    <g transform="rotate(-28 33 37)"><path d="M8 37 A25 8.5 0 0 0 58 37" fill="none" stroke="#4FC3F7" stroke-width="3.2" stroke-linecap="round"/></g>
+  <svg x="36" y="98" width="440" height="316" viewBox="0 0 1100 770">
+  <defs>
+    <linearGradient id="ymt-sky" gradientUnits="userSpaceOnUse" x1="250" y1="40" x2="850" y2="760">
+      <stop offset="0" stop-color="#5DD3FA"/><stop offset="0.5" stop-color="#22B4F0"/><stop offset="1" stop-color="#128EDD"/>
+    </linearGradient>
+    <!-- The ring goes behind the globe at the top: hidden inside the globe's disc… -->
+    <mask id="ymt-behind" maskUnits="userSpaceOnUse" x="0" y="0" width="1100" height="770">
+      <rect width="1100" height="770" fill="#fff"/><circle cx="550" cy="385" r="314" fill="#000"/>
+    </mask>
+    <!-- …and in front of it at the bottom: the lower half of the tilted ring, drawn again on top. -->
+    <clipPath id="ymt-front"><rect x="-700" y="0" width="1400" height="320" transform="translate(551 388) rotate(-28)"/></clipPath>
+    <path id="ymt-ring" fill-rule="evenodd" transform="translate(551 388) rotate(-28)"
+      d="M-555 0 A555 232 0 1 0 555 0 A555 232 0 1 0 -555 0 Z M-501 -22 A513 186 0 1 1 525 -22 A513 186 0 1 1 -501 -22 Z"/>
+  </defs>
+  <use href="#ymt-ring" fill="url(#ymt-sky)" mask="url(#ymt-behind)"/>
+  <g fill="none" stroke="url(#ymt-sky)" stroke-linecap="round">
+    <circle cx="550" cy="385" r="293" stroke-width="40"/>
+    <ellipse cx="552" cy="385" rx="120" ry="287" stroke-width="27"/>
+    <line x1="288" y1="283" x2="815" y2="283" stroke-width="26"/>
+    <line x1="288" y1="487" x2="665" y2="487" stroke-width="26"/>
   </g>
+  <use href="#ymt-ring" fill="url(#ymt-sky)" clip-path="url(#ymt-front)"/>
+  </svg>
 </svg>
