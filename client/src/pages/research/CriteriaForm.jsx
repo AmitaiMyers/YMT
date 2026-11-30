@@ -4,16 +4,19 @@
 // detailed instructions that reach the agent word for word, and see exactly what the agent receives before saving.
 // The needs and sectors lists also hold the team's own entries (criteria_options), added and edited from the form; a
 // ticked one is saved by its name in extra_needs / extra_sectors, next to anything written in the box below the list.
+// A new agent can be filled from the Excel template (docs/agent-template.xlsx); the team checks the form, then saves.
 
 import { useEffect, useState } from 'react';
-import { Eye, Pencil } from 'lucide-react';
+import { Download, Eye, Pencil } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nProvider.jsx';
 import { useAction, useLoad } from '../../hooks/useApi.js';
 import { post } from '../../api.js';
-import { Button, ErrorBox, Loaded, SkeletonRows, Dialog, InfoTip } from '../../ui/index.js';
+import { Button, ErrorBox, Loaded, SkeletonRows, Dialog, InfoTip, FilePicker, Notice, buttonClasses } from '../../ui/index.js';
 import { useAuth } from '../../auth/AuthProvider.jsx';
 import { ServicesEditor } from './ServicesEditor.jsx';
 import { CriteriaOptionsEditor } from './CriteriaOptionsEditor.jsx';
+import { applyAgentSheet } from './agentSheetImport.js';
+import { readRows } from '../../lib/spreadsheet.js';
 import { FieldRow, FieldInput } from '../../components/EntityForm.jsx';
 import { NEED_TYPES, SECTORS } from '../../../../shared/enums.js';
 
@@ -102,6 +105,50 @@ function OwnChecks({ kind, options, picked, onPicked, onEdit }) {
   );
 }
 
+/** "Load from Excel": the template's fields fill the form; what could not be used is listed. */
+function SheetLoader({ ready, onRows }) {
+  const { t } = useI18n();
+  const [file, setFile] = useState(null);
+  const [result, setResult] = useState(null);
+  const load = useAction(async (nextFile) => {
+    setFile(nextFile);
+    setResult(null);
+    if (!/\.xlsx$/i.test(nextFile.name)) throw new Error(t('agentSheet.excelOnly'));
+    setResult(onRows(await readRows(nextFile)));
+  });
+  return (
+    <section className="sm:col-span-2 rounded-[10px] border border-line bg-sunken/40 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-base font-semibold text-fg">{t('agentSheet.title')}</h3>
+          <p className="mt-1 text-[13px] text-muted">{t('agentSheet.hint')}</p>
+        </div>
+        <a href="/api/templates/agent.xlsx" download className={buttonClasses({ variant: 'secondary', size: 'sm' })}>
+          <Download aria-hidden="true" size={16} />{t('agentSheet.template')}
+        </a>
+      </div>
+      <div className="mt-3">
+        {ready ? <FilePicker id="agent-sheet" accept=".xlsx" file={file} onFile={(nextFile) => load.run(nextFile)} /> : <SkeletonRows rows={1} />}
+      </div>
+      <div className="mt-3">
+        <ErrorBox message={load.error} />
+        {result && (
+          <Notice tone={result.problems.length > 0 ? 'signal' : 'info'}>
+            <p className="font-medium">{t('agentSheet.loaded', { count: result.filled })}</p>
+            {result.problems.length > 0 && (
+              <ul className="mt-1 list-disc ps-5">
+                {result.problems.map((problem) => (
+                  <li key={`${problem.row ?? ''}-${problem.label}`}>{t(`agentSheet.problem.${problem.problem}`, { row: problem.row, label: problem.label })}</li>
+                ))}
+              </ul>
+            )}
+          </Notice>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** A titled part of the form, with one plain sentence on what it is for. */
 function Section({ title, hint, children }) {
   return (
@@ -166,6 +213,16 @@ export function CriteriaForm({ mode, initial, onSubmit, onCancel }) {
     <>
     <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); submit.run(); }}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {mode === 'create' && (
+          <SheetLoader
+            ready={services.data !== null && ownOptions.data !== null}
+            onRows={(rows) => {
+              const loaded = applyAgentSheet(state, rows, { catalogue: services.data, ownOptions: ownOptions.data });
+              setState(loaded.state);
+              return loaded;
+            }}
+          />
+        )}
         {mode === 'create' && field('code', 'text', { required: true, help: t('criteria.codeHelp') })}
         {mode === 'create' && field('name', 'text', { required: true })}
         <Section title={t('criteria.section.what')} hint={t('criteria.section.whatHint')}>

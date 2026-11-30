@@ -1,7 +1,9 @@
 // The team's own entries in the agent form's "needs" and "sectors" lists (30.11.2026): any staff member adds one,
 // renames it or removes it. Versions keep the names they were saved with, so a change never rewrites an agent's history.
+// Also serves the agent template (docs/agent-template.xlsx) that fills the new-agent form.
 
 import { Router } from 'express';
+import { fileURLToPath } from 'node:url';
 import { parseBody, parseId } from '../validate.js';
 import { findById, insert, update, removeById, audit } from '../db.js';
 import { badRequest } from '../http.js';
@@ -10,11 +12,14 @@ import { CRITERIA_OPTION_KINDS } from '../../../shared/enums.js';
 const NAME = { type: 'string', required: true, max: 200 };
 const CREATE_SPEC = { kind: { type: 'string', required: true, enum: CRITERIA_OPTION_KINDS }, name: NAME };
 const RENAME_SPEC = { name: NAME };
+const AGENT_TEMPLATE = fileURLToPath(new URL('../../../docs/agent-template.xlsx', import.meta.url));
 
 export function criteriaOptionRoutes(db) {
   const router = Router();
   const nameTaken = (kind, name, exceptId) => db.prepare('SELECT 1 FROM criteria_options WHERE kind = ? AND lower(name) = lower(?) AND id != ?')
     .get(kind, name, exceptId) !== undefined;
+
+  router.get('/templates/agent.xlsx', (req, res) => res.download(AGENT_TEMPLATE, 'agent-template.xlsx'));
 
   router.get('/criteria-options', (req, res) => {
     res.json(db.prepare('SELECT id, kind, name FROM criteria_options ORDER BY kind, name COLLATE NOCASE').all());
