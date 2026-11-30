@@ -102,16 +102,19 @@ function describeVersion(mandate, version) {
   return [
     `Mandate ${mandate.code}: ${mandate.name}`,
     `Target countries: ${version.target_countries.join(', ')}`,
-    `Business needs that qualify: ${version.need_types.map((n) => NEED_LABELS[n]).join('; ')}`,
+    `Business needs that qualify: ${version.need_types.filter((n) => n !== 'other' || version.extra_needs.length === 0).map((n) => NEED_LABELS[n]).join('; ')}`,
+    ...(version.extra_needs.length > 0 ? [`Further needs that also qualify (report them with need_type "other"): ${version.extra_needs.join('; ')}`] : []),
     `Accept for review when: ${version.accept_rule}`,
     `Not a match (false positives): ${version.false_positives.join('; ') || 'none listed'}`,
-    `Preferred size: ${range(version.employees_min, version.employees_max, 'employees')}, ${range(version.revenue_min_usd, version.revenue_max_usd, 'USD annual revenue')} (a preference, not a filter)`,
+    // Matches research/runner.js sizeGate: a new company below the minimum is dropped; above the maximum it stays, flagged.
+    `Size: ${range(version.employees_min, version.employees_max, 'employees')}, ${range(version.revenue_min_usd, version.revenue_max_usd, 'USD annual revenue')} (a company new to YMT below the minimum is not wanted; above the maximum is fine)`,
     ...(version.revenue_floor_usd ? [`Revenue floor for new companies: USD ${version.revenue_floor_usd.toLocaleString('en-US')} (below it only with a strong trigger)`] : []),
     `Search focus: ${FOCUS_AREAS.join('; ')} come first; other fields stay open at lower priority`,
-    `Sectors: ${version.sectors.length ? version.sectors.join(', ') : 'any'}`,
+    `Sectors: ${version.sectors.length || version.extra_sectors.length ? [...version.sectors, ...version.extra_sectors].join(', ') : 'any'}`,
     `Helpful search terms: ${version.search_terms.join(', ') || 'none'}`,
     `Exclude: ${version.exclusions.join(', ') || 'none'}`,
     `Proposed YMT service: ${version.proposed_service}`,
+    ...(version.instructions ? ['', 'Detailed instructions from YMT for this mandate (follow them):', version.instructions] : []),
   ].join('\n');
 }
 

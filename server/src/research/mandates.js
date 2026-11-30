@@ -3,9 +3,11 @@
 import { insert, update, findById, transaction } from '../db.js';
 import { DEFAULT_MANDATES } from './defaultMandates.js';
 
-const JSON_FIELDS = ['target_countries', 'need_types', 'false_positives', 'sectors', 'search_terms', 'exclusions', 'service_codes'];
+const JSON_FIELDS = ['target_countries', 'need_types', 'false_positives', 'sectors', 'search_terms', 'exclusions', 'service_codes', 'extra_needs', 'extra_sectors'];
 export const CRITERIA_FIELDS = [...JSON_FIELDS, 'accept_rule', 'employees_min', 'employees_max', 'revenue_min_usd', 'revenue_max_usd',
-  'revenue_floor_usd', 'proposed_service'];
+  'revenue_floor_usd', 'proposed_service', 'instructions'];
+// Fields added on 30.11.2026: versions written before (and the built-in agents) have none.
+const LATER_FIELD_DEFAULTS = { extra_needs: [], extra_sectors: [], instructions: '' };
 
 export function parseVersion(row) {
   const version = { ...row };
@@ -32,10 +34,14 @@ export function loadMandate(db, id) {
 export function createVersion(db, mandateId, criteria, { userId, changeNote }) {
   const last = db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM mandate_versions WHERE mandate_id = ?').get(mandateId).v;
   const row = { mandate_id: mandateId, version: last + 1, change_note: changeNote, created_by: userId };
+  const values = { ...LATER_FIELD_DEFAULTS, ...Object.fromEntries(Object.entries(criteria).filter(([, value]) => value !== null && value !== undefined)) };
   for (const field of CRITERIA_FIELDS) {
-    if (!(field in criteria)) throw new Error(`Mandate criteria is missing ${field}`);
-    row[field] = JSON_FIELDS.includes(field) ? JSON.stringify(criteria[field]) : criteria[field];
+    if (!(field in values) && !(field in criteria)) throw new Error(`Mandate criteria is missing ${field}`);
+    row[field] = JSON_FIELDS.includes(field) ? JSON.stringify(values[field]) : values[field] ?? null;
   }
+  // The team's own needs are found as need type "other", so the agent must accept that type too.
+  const needTypes = JSON.parse(row.need_types);
+  if (values.extra_needs.length > 0 && !needTypes.includes('other')) row.need_types = JSON.stringify([...needTypes, 'other']);
   const versionId = insert(db, 'mandate_versions', row);
   update(db, 'mandates', mandateId, { current_version_id: versionId });
   return versionId;

@@ -8,7 +8,7 @@
 
 import { useId, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { Button, ErrorBox, useToast } from '../ui/index.js';
+import { Button, ErrorBox, InfoTip, useToast } from '../ui/index.js';
 import { useAction } from '../hooks/useApi.js';
 import { useI18n } from '../i18n/I18nProvider.jsx';
 
@@ -94,10 +94,13 @@ export function FieldRow({ field, inputId, errorId, error, children }) {
         </label>
       ) : (
         <>
-          <label htmlFor={inputId} className="mb-1.5 block text-sm font-medium text-fg">
-            {field.label}{requiredMark}
-            {field.required && <span className="sr-only"> ({t('form.requiredShort')})</span>}
-          </label>
+          <div className="mb-1.5 flex items-center">
+            <label htmlFor={inputId} className="block text-sm font-medium text-fg">
+              {field.label}{requiredMark}
+              {field.required && <span className="sr-only"> ({t('form.requiredShort')})</span>}
+            </label>
+            {field.info && <InfoTip label={field.label}>{field.info}</InfoTip>}
+          </div>
           {children}
         </>
       )}

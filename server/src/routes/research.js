@@ -9,13 +9,13 @@ import { requireAdmin } from '../auth.js';
 import {
   NEED_TYPES, SECTORS, RELATIONSHIP_ROLES, REVIEW_DECISIONS, REJECT_REASONS, MANDATE_STATUSES, MANDATE_SCHEDULES,
   ISRAEL_CONNECTIONS, EXAMPLE_LABELS, AI_PROVIDERS, AI_TASKS, MAX_RUN_BATCH, REVIEWABLE_STATUSES, DEAL_MODELS, DEPARTMENTS, LANGUAGES,
-  TRIGGER_KINDS, ORIGINATOR_KINDS, PROPOSAL_DISMISS_REASONS, PREFERRED_CHANNELS, SERVICE_STATUSES, LIVE_TRIGGER_KINDS, CLOSE_REASONS, NEEDS_YOU_ACTIONS,
+  TRIGGER_KINDS, ORIGINATOR_KINDS, PROPOSAL_DISMISS_REASONS, PREFERRED_CHANNELS, SERVICE_STATUSES, SERVICE_LINES, LIVE_TRIGGER_KINDS, CLOSE_REASONS, NEEDS_YOU_ACTIONS,
 } from '../constants.js';
 import { loadMandate, findVersion, createMandate, createVersion, parseVersion, CRITERIA_FIELDS } from '../research/mandates.js';
 import { findExistingCompany, normalizeUrl, normalizeName, employeeBand, revenueBand } from '../research/classification.js';
 import { budgetStatus } from '../ai/service.js';
 import { requeueWaiting } from '../research/worker.js';
-import { queueContactSearch } from '../research/runner.js';
+import { queueContactSearch, knownCompanyNames } from '../research/runner.js';
 import { scoreOpportunity, servicesMap } from '../research/scoring.js';
 import { loadServices } from '../research/catalogue.js';
 import { replaceExclusions, MAX_EXCLUSION_ROWS } from '../research/exclusions.js';
@@ -23,6 +23,7 @@ import { recordInteraction } from '../timeline.js';
 import { isAdmin, assertCanSee } from '../research/access.js';
 import { outreachPanel } from '../outreach.js';
 import { journeyFor } from '../research/journey.js';
+import { discoverRequest } from '../research/tasks.js';
 import { openDeal, openDefaultDeal } from '../research/deals.js';
 import { NOT_BLOCKED_SQL, findBlock, blockCompany } from '../research/blocked.js';
 
@@ -41,7 +42,7 @@ const MANDATE_FIELDS_SPEC = {
 
 const CRITERIA_SPEC = {
   target_countries: { type: 'list', required: true, minItems: 1, maxItems: 20, itemMax: 100 },
-  need_types: { type: 'list', required: true, minItems: 1, enum: NEED_TYPES },
+  need_types: { type: 'list', enum: NEED_TYPES }, // or only the team's own needs (extra_needs); one of the two is required
   accept_rule: { type: 'text', required: true, max: 1000 },
   false_positives: { type: 'list', maxItems: 20, itemMax: 300 },
   employees_min: { type: 'int', min: 0 },
@@ -53,9 +54,15 @@ const CRITERIA_SPEC = {
   exclusions: { type: 'list', maxItems: 100, itemMax: 200 },
   proposed_service: { type: 'string', required: true, max: 300 },
   revenue_floor_usd: { type: 'int', min: 0 },
-  service_codes: { type: 'list', maxItems: 13 },
+  service_codes: { type: 'list', maxItems: 60 },
+  extra_needs: { type: 'list', maxItems: 20, itemMax: 300 },
+  extra_sectors: { type: 'list', maxItems: 20, itemMax: 100 },
+  instructions: { type: 'text', max: 8000 },
 };
 
+const PREVIEW_FRESHNESS_DAYS = 365;
+const PREVIEW_BATCH = 5;
+const PREVIEW_KNOWN_SHOWN = 15; // the preview names a few of the companies the search skips, then how many more
 const CREATE_MANDATE_SPEC = { code: { type: 'string', required: true, max: 12 }, ...MANDATE_FIELDS_SPEC, name: { type: 'string', required: true, max: 120 }, ...CRITERIA_SPEC };
 const VERSION_SPEC = { ...CRITERIA_SPEC, change_note: { type: 'text', required: true, max: 500 } };
 // The board's "Run agent on N companies": one research run per card, queued one after the other.
@@ -86,7 +93,13 @@ const DEFER_DEFAULT_DAYS = 90;
 // Decision 21: Accept opens the deal itself. Mandates without defaults use the first active workflow and a retainer.
 const TRIGGER_CHECK_SPEC = { live: { type: 'bool', required: true } };
 const DISMISS_SPEC = { reason: { type: 'string', enum: PROPOSAL_DISMISS_REASONS } };
-const SERVICE_STATUS_SPEC = { status: { type: 'string', required: true, enum: SERVICE_STATUSES } };
+const SERVICE_EDIT_SPEC = {
+  status: { type: 'string', enum: SERVICE_STATUSES }, name_he: { type: 'string', max: 200 }, name_en: { type: 'string', max: 200 },
+};
+const NEW_SERVICE_SPEC = {
+  line: { type: 'string', required: true, enum: SERVICE_LINES }, name_he: { type: 'string', required: true, max: 200 },
+  name_en: { type: 'string', required: true, max: 200 }, status: { type: 'string', required: true, enum: SERVICE_STATUSES },
+};
 const EXCLUSION_FIELDS = { name: 200, website: 300, registry_number: 40, note: 300 };
 
 /** One imported row of the SHEPHA list, checked explicitly so the error names the row. */
@@ -194,7 +207,9 @@ function assertRanges(criteria) {
 /** Criteria with empty optional lists as [] (parseBody returns null for absent fields). */
 function criteriaFrom(values) {
   const criteria = Object.fromEntries(CRITERIA_FIELDS.map((field) => [field, values[field]]));
-  for (const field of ['false_positives', 'sectors', 'search_terms', 'exclusions', 'service_codes']) criteria[field] = criteria[field] ?? [];
+  for (const field of ['need_types', 'false_positives', 'sectors', 'search_terms', 'exclusions', 'service_codes', 'extra_needs', 'extra_sectors']) criteria[field] = criteria[field] ?? [];
+  criteria.instructions = criteria.instructions ?? '';
+  if (criteria.need_types.length === 0 && criteria.extra_needs.length === 0) throw badRequest('Choose at least one need, or write your own');
   assertRanges(criteria);
   return criteria;
 }
@@ -311,6 +326,26 @@ export function researchRoutes(db, { ai }) {
         JOIN mandate_versions fv ON fv.id = k.from_version_id JOIN mandate_versions tv ON tv.id = k.to_version_id
         WHERE k.mandate_id = ? ORDER BY k.id DESC`).all(mandate.id).map((k) => ({ ...k, rows: JSON.parse(k.rows) })),
     });
+  });
+
+  /**
+   * What the agent will receive for these criteria – the search instructions, word for word – before the agent is saved
+   * (30.11.2026), so the team can check its wording is exact. Nothing runs and nothing is stored.
+   */
+  router.post('/mandates/preview-prompt', (req, res) => {
+    // A draft is fine: nothing is required here, empty fields read as empty.
+    const draftSpec = Object.fromEntries(Object.entries(CRITERIA_SPEC).map(([key, { required, minItems, ...rest }]) => [key, rest]));
+    const { code, name, ...values } = parseBody({ code: { type: 'string', max: 12 }, name: { type: 'string', max: 120 }, ...draftSpec }, req.body);
+    const empty = { list: [], int: null };
+    const version = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value ?? (CRITERIA_SPEC[key].type in empty ? empty[CRITERIA_SPEC[key].type] : '')]));
+    if (version.extra_needs.length > 0 && !version.need_types.includes('other')) version.need_types = [...version.need_types, 'other'];
+    const publishedAfter = new Date(Date.now() - PREVIEW_FRESHNESS_DAYS * 86400000).toISOString().slice(0, 10);
+    const known = knownCompanyNames(db);
+    const request = discoverRequest({
+      mandate: { code: code ?? 'NEW', name: name ?? '' }, version, batchSize: PREVIEW_BATCH, publishedAfter,
+      knownCompanies: known.length > PREVIEW_KNOWN_SHOWN ? [...known.slice(0, PREVIEW_KNOWN_SHOWN), `… and ${known.length - PREVIEW_KNOWN_SHOWN} more`] : known,
+    });
+    res.json({ system: request.system, prompt: request.prompt });
   });
 
   router.post('/mandates', requireAdmin, (req, res) => {
@@ -948,10 +983,24 @@ export function researchRoutes(db, { ai }) {
   router.patch('/services/:code', requireAdmin, (req, res) => {
     const service = db.prepare('SELECT * FROM services WHERE code = ?').get(req.params.code);
     if (!service) throw notFound(`Service ${req.params.code} not found`);
-    const { status } = parseBody(SERVICE_STATUS_SPEC, req.body);
-    db.prepare('UPDATE services SET status = ?, updated_at = ? WHERE code = ?').run(status, nowIso(), service.code);
-    audit(db, req.user.id, 'service.status_changed', 'services', null, `${service.code}: ${status}`);
+    const changes = parseBody(SERVICE_EDIT_SPEC, req.body, { partial: true });
+    const columns = Object.keys(changes);
+    db.prepare(`UPDATE services SET ${columns.map((column) => `${column} = ?`).join(', ')}, updated_at = ? WHERE code = ?`)
+      .run(...columns.map((column) => changes[column]), nowIso(), service.code);
+    audit(db, req.user.id, 'service.edited', 'services', null, `${service.code}: ${JSON.stringify(changes)}`);
     res.json(db.prepare('SELECT * FROM services WHERE code = ?').get(service.code));
+  });
+
+  /** A new service in the catalogue (30.11.2026, editing the agents' services): the next code of its line, e.g. GL-14. */
+  router.post('/services', requireAdmin, (req, res) => {
+    const values = parseBody(NEW_SERVICE_SPEC, req.body);
+    const numbers = db.prepare('SELECT code FROM services WHERE line = ?').all(values.line).map((row) => Number(row.code.split('-')[1]));
+    const code = `${values.line}-${Math.max(0, ...numbers) + 1}`;
+    const sort = db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS next FROM services').get().next;
+    db.prepare('INSERT INTO services (code, line, name_en, name_he, status, sort) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(code, values.line, values.name_en, values.name_he, values.status, sort);
+    audit(db, req.user.id, 'service.created', 'services', null, code);
+    res.status(201).json(db.prepare('SELECT * FROM services WHERE code = ?').get(code));
   });
 
   /** Admins only: the list itself is confidential to YMT and SHEPHA. */

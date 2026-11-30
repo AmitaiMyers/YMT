@@ -406,6 +406,9 @@ CREATE TABLE IF NOT EXISTS mandate_versions (
   proposed_service TEXT NOT NULL,
   revenue_floor_usd INTEGER,            -- new companies below it enter only with a strong trigger ("below floor")
   service_codes TEXT NOT NULL DEFAULT '[]', -- JSON array of service codes this mandate offers (first = default)
+  extra_needs TEXT NOT NULL DEFAULT '[]',   -- JSON array: the team's own qualifying needs, in words (cards: need type "other")
+  extra_sectors TEXT NOT NULL DEFAULT '[]', -- JSON array: further sectors in the team's own words (guidance for the search)
+  instructions TEXT NOT NULL DEFAULT '',    -- the team's detailed instructions to the agent, passed to it word for word
   change_note TEXT NOT NULL,
   created_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

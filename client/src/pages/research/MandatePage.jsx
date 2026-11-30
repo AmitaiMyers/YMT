@@ -111,6 +111,7 @@ function CriteriaCard({ mandate, canEdit, onEdit }) {
       <DefinitionList items={[
         [t('criteria.target_countries'), v.target_countries.join(', ')],
         [t('criteria.need_types'), v.need_types.map((need) => t(`needType.${need}`)).join(', ')],
+        [t('criteria.extra_needs'), v.extra_needs.length ? v.extra_needs.join(' · ') : null],
         [t('criteria.accept_rule'), v.accept_rule],
         [t('criteria.false_positives'), v.false_positives.join(' · ') || null],
         [t('research.preferredEmployees'), range(v.employees_min, v.employees_max, false)],
@@ -121,6 +122,7 @@ function CriteriaCard({ mandate, canEdit, onEdit }) {
         [t('criteria.search_terms'), v.search_terms.join(', ') || null],
         [t('criteria.exclusions'), v.exclusions.join(', ') || null],
         [t('criteria.proposed_service'), v.proposed_service],
+        [t('criteria.section.instructions'), v.instructions ? <span className="whitespace-pre-wrap"><bdi>{v.instructions}</bdi></span> : null],
       ]} />
     </Card>
   );

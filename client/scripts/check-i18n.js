@@ -51,7 +51,7 @@ const DYNAMIC_KEYS = {
   'approval.manualSend': enums.OUTREACH_CHANNELS, 'approval.recipientOf': enums.OUTREACH_CHANNELS, suppressionKind: enums.SUPPRESSION_KINDS,
   outreachBlock: ['opted_out', 'opt_out_pending', 'suppressed', 'no_country', 'country_not_cleared', 'role_unchecked', 'no_email', 'no_linkedin', 'no_phone', 'phone_format', 'no_whatsapp_consent'],
   'watch.field': ['name', 'website', 'country', 'notes'], 'watch.encoding': ['utf-8', 'windows-1255'],
-  criteria: ['code', 'name', 'target_countries', 'proposed_service', 'accept_rule', 'false_positives', 'employees_min', 'employees_max',
+  criteria: ['extra_needs', 'extra_sectors', 'instructions', 'code', 'name', 'target_countries', 'proposed_service', 'accept_rule', 'false_positives', 'employees_min', 'employees_max',
     'revenue_min_usd', 'revenue_max_usd', 'search_terms', 'exclusions', 'change_note', 'revenue_floor_usd', 'service_codes'],
   // Lead-finding agent spec (22.11.2026)
   market: enums.MARKETS, marketStatus: enums.MARKET_STATUSES, marketFit: enums.MARKET_FITS, exportProof: enums.EXPORT_PROOFS,
@@ -71,6 +71,8 @@ const DYNAMIC_KEYS = {
   'journey.state': ['done', 'current', 'todo', 'lost', 'skipped'],
   // Closing a company (30.11.2026)
   closeReason: [...enums.CLOSE_REASONS, 'unknown'],
+  'criteria.info': ['code', 'name', 'target_countries', 'need_types', 'extra_needs', 'accept_rule', 'false_positives', 'revenue_min_usd', 'revenue_floor_usd', 'revenue_max_usd', 'employees_min', 'employees_max', 'sectors', 'extra_sectors', 'search_terms', 'exclusions', 'instructions', 'proposed_service', 'service_codes', 'change_note'],
+  'services.new': ['line', 'name_he', 'name_en', 'status'], 'services.line': ['IL', 'GL'], services: ['name_heOf', 'name_enOf'],
   manualStage: ['review', 'approved', 'meeting', 'quote', 'won', 'rejected', 'deferred'],
   'segments.outcome': ['positive', 'negative', 'no_answer', 'waiting'],
   'segments.column': ['rank', 'company', 'score', 'stage', 'outcome', 'need'],

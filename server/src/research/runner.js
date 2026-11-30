@@ -18,7 +18,8 @@ import {
 } from './tasks.js';
 
 const DAY_MS = 86400000;
-const KNOWN_COMPANIES_IN_PROMPT = 200;
+// Every company already in the CRM is skipped by the search (30.11.2026); the cap only guards the prompt's size.
+const KNOWN_COMPANIES_IN_PROMPT = 3000;
 // Candidates the discovery may return beyond the batch, to make up for ones that fail checks.
 const EXTRA_CANDIDATES = 3;
 
@@ -30,7 +31,7 @@ const MIN_EMPLOYEES_WITHOUT_RANGE = 10;
 // Market statuses that make the company the wrong buyer for an entry mandate (decision 5).
 const ESTABLISHED_STATUSES = ['established', 'main_market'];
 
-function knownCompanyNames(db) {
+export function knownCompanyNames(db) {
   return db.prepare('SELECT name, website FROM companies ORDER BY id DESC LIMIT ?').all(KNOWN_COMPANIES_IN_PROMPT)
     .map((row) => (normalizeDomain(row.website) ? `${row.name} (${normalizeDomain(row.website)})` : row.name));
 }

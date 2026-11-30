@@ -1,25 +1,31 @@
 // Mandate criteria form. Used to create a mandate (admin) and to save a new version (owner or admin).
 // Lists are edited one item per line; need types and sectors are checkbox groups (no sector ticked = any sector).
+// 30.11.2026: grouped into titled sections with plain explanations; the team can add needs in its own words and write
+// detailed instructions that reach the agent word for word, and see exactly what the agent receives before saving.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Eye, Pencil } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nProvider.jsx';
 import { useAction, useLoad } from '../../hooks/useApi.js';
-import { Button, ErrorBox, Loaded, SkeletonRows } from '../../ui/index.js';
+import { post } from '../../api.js';
+import { Button, ErrorBox, Loaded, SkeletonRows, Dialog, InfoTip } from '../../ui/index.js';
+import { useAuth } from '../../auth/AuthProvider.jsx';
+import { ServicesEditor } from './ServicesEditor.jsx';
 import { FieldRow, FieldInput } from '../../components/EntityForm.jsx';
 import { NEED_TYPES, SECTORS } from '../../../../shared/enums.js';
 
-const LIST_FIELDS = ['target_countries', 'false_positives', 'search_terms', 'exclusions'];
+const LIST_FIELDS = ['target_countries', 'false_positives', 'search_terms', 'exclusions', 'extra_needs', 'extra_sectors'];
 const NUMBER_FIELDS = ['employees_min', 'employees_max', 'revenue_min_usd', 'revenue_max_usd', 'revenue_floor_usd'];
 
 function toState(version) {
-  const state = { need_types: version.need_types ?? [], sectors: version.sectors ?? [], service_codes: version.service_codes ?? [], accept_rule: version.accept_rule ?? '', proposed_service: version.proposed_service ?? '', change_note: '', code: '', name: '' };
+  const state = { need_types: version.need_types ?? [], sectors: version.sectors ?? [], service_codes: version.service_codes ?? [], accept_rule: version.accept_rule ?? '', proposed_service: version.proposed_service ?? '', instructions: version.instructions ?? '', change_note: '', code: '', name: '' };
   for (const field of LIST_FIELDS) state[field] = (version[field] ?? []).join('\n');
   for (const field of NUMBER_FIELDS) state[field] = version[field] === null || version[field] === undefined ? '' : String(version[field]);
   return state;
 }
 
 function toPayload(state, mode) {
-  const payload = { need_types: state.need_types, sectors: state.sectors, service_codes: state.service_codes, accept_rule: state.accept_rule, proposed_service: state.proposed_service };
+  const payload = { need_types: state.need_types, sectors: state.sectors, service_codes: state.service_codes, accept_rule: state.accept_rule, proposed_service: state.proposed_service, instructions: state.instructions };
   for (const field of LIST_FIELDS) payload[field] = state[field].split('\n').map((line) => line.trim()).filter(Boolean);
   for (const field of NUMBER_FIELDS) payload[field] = state[field] === '' ? null : Number(state[field]);
   if (mode === 'create') return { ...payload, code: state.code.trim().toUpperCase(), name: state.name };
@@ -27,10 +33,13 @@ function toPayload(state, mode) {
 }
 
 /** @param {{ labelOf: (value: string) => string }} props labels come from the caller (translated codes or catalogue names) */
-function CheckboxGroup({ legend, values, selected, labelOf, onChange, required }) {
+function CheckboxGroup({ legend, info, values, selected, labelOf, onChange, required }) {
   return (
     <fieldset className="sm:col-span-2">
-      <legend className="mb-1.5 text-sm font-medium text-fg">{legend}{required && <span className="text-danger-fg" aria-hidden="true"> *</span>}</legend>
+      <legend className="mb-1.5 flex items-center text-sm font-medium text-fg">
+        {legend}{required && <span className="text-danger-fg" aria-hidden="true"> *</span>}
+        {info && <InfoTip label={legend}>{info}</InfoTip>}
+      </legend>
       <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
         {values.map((value) => (
           <label key={value} className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
@@ -48,6 +57,35 @@ function CheckboxGroup({ legend, values, selected, labelOf, onChange, required }
   );
 }
 
+/** A titled part of the form, with one plain sentence on what it is for. */
+function Section({ title, hint, children }) {
+  return (
+    <section className="sm:col-span-2 mt-2 border-t border-line pt-4">
+      <h3 className="text-base font-semibold text-fg">{title}</h3>
+      {hint && <p className="mt-1 text-[13px] text-muted">{hint}</p>}
+      <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">{children}</div>
+    </section>
+  );
+}
+
+/** "What the agent receives": the search instructions built from these criteria, word for word. */
+function PromptPreview({ payload, onClose }) {
+  const { t } = useI18n();
+  const [text, setText] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    post('/mandates/preview-prompt', payload).then(setText, (failure) => setError(failure.message));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- the payload is fixed while the dialog is open
+  return (
+    <Dialog open onClose={onClose} title={t('criteria.previewTitle')} description={t('criteria.previewHint')} width="max-w-4xl">
+      {error && <ErrorBox message={error} />}
+      {text === null ? !error && <SkeletonRows rows={8} /> : (
+        <pre dir="ltr" className="max-h-[60vh] overflow-y-auto whitespace-pre-wrap rounded-[8px] bg-sunken p-4 text-[12.5px] leading-relaxed text-fg">{`${text.system}\n\n${text.prompt}`}</pre>
+      )}
+    </Dialog>
+  );
+}
+
 /** @param {{ mode: 'create' | 'version', initial: object, onSubmit: (payload: object) => Promise<void>, onCancel: () => void }} props */
 export function CriteriaForm({ mode, initial, onSubmit, onCancel }) {
   const { t, language } = useI18n();
@@ -55,8 +93,15 @@ export function CriteriaForm({ mode, initial, onSubmit, onCancel }) {
   const [state, setState] = useState(() => toState(initial));
   const submit = useAction(async () => onSubmit(toPayload(state, mode)));
   const set = (field) => (value) => setState((previous) => ({ ...previous, [field]: value }));
+  const [previewing, setPreviewing] = useState(false);
+  const [editingServices, setEditingServices] = useState(false);
+  const { user } = useAuth();
+  const previewPayload = () => {
+    const { change_note: _note, ...payload } = toPayload(state, 'create');
+    return { ...payload, code: payload.code || undefined, name: payload.name || undefined };
+  };
   const field = (name, type, { required = false, rows, help, wide = false } = {}) => (
-    <FieldRow field={{ name, label: t(`criteria.${name}`), required, help, wide }} inputId={`criteria-${name}`} errorId={help ? `criteria-${name}-hint` : undefined}>
+    <FieldRow field={{ name, label: t(`criteria.${name}`), required, help, wide, info: t(`criteria.info.${name}`) }} inputId={`criteria-${name}`} errorId={help ? `criteria-${name}-hint` : undefined}>
       <FieldInput field={{ name, type, required, rows }} inputId={`criteria-${name}`} errorId={help ? `criteria-${name}-hint` : undefined} value={state[name]} onChange={set(name)} />
     </FieldRow>
   );
@@ -65,30 +110,56 @@ export function CriteriaForm({ mode, initial, onSubmit, onCancel }) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {mode === 'create' && field('code', 'text', { required: true, help: t('criteria.codeHelp') })}
         {mode === 'create' && field('name', 'text', { required: true })}
-        {field('target_countries', 'textarea', { required: true, rows: 2, help: t('criteria.onePerLine') })}
+        <Section title={t('criteria.section.what')} hint={t('criteria.section.whatHint')}>
+          {field('target_countries', 'textarea', { required: true, rows: 2, help: t('criteria.onePerLine') })}
+          <div />
+          <CheckboxGroup legend={t('criteria.need_types')} info={t('criteria.info.need_types')} values={NEED_TYPES} selected={state.need_types} labelOf={(value) => t(`needType.${value}`)} onChange={set('need_types')} required />
+          {field('extra_needs', 'textarea', { rows: 3, wide: true, help: t('criteria.onePerLine') })}
+          {field('accept_rule', 'textarea', { required: true, rows: 4, wide: true, help: t('criteria.acceptRuleShort') })}
+          {field('false_positives', 'textarea', { rows: 4, wide: true, help: t('criteria.onePerLine') })}
+        </Section>
+        <Section title={t('criteria.section.company')} hint={t('criteria.section.companyHint')}>
+          {field('revenue_min_usd', 'number', { help: t('criteria.revenueMinHelp') })}
+          {field('revenue_floor_usd', 'number', { help: t('criteria.floorHelp') })}
+          {field('revenue_max_usd', 'number', { help: t('criteria.revenueMaxHelp') })}
+          <div />
+          {field('employees_min', 'number', { help: t('criteria.employeesMinHelp') })}
+          {field('employees_max', 'number', { help: t('criteria.employeesMaxHelp') })}
+          <CheckboxGroup legend={t('criteria.sectors')} info={t('criteria.info.sectors')} values={SECTORS.filter((s) => s !== 'unknown')} selected={state.sectors} labelOf={(value) => t(`sector.${value}`)} onChange={set('sectors')} />
+          {field('extra_sectors', 'textarea', { rows: 2, wide: true, help: t('criteria.onePerLine') })}
+        </Section>
+        <Section title={t('criteria.section.search')} hint={t('criteria.section.searchHint')}>
+          {field('search_terms', 'textarea', { rows: 3, help: t('criteria.onePerLine') })}
+          {field('exclusions', 'textarea', { rows: 3, help: t('criteria.exclusionsHelp') })}
+        </Section>
+        <Section title={t('criteria.section.instructions')} hint={t('criteria.section.instructionsHint')}>
+          {field('instructions', 'textarea', { rows: 12, wide: true, help: t('criteria.instructionsShort') })}
+          <div className="sm:col-span-2">
+            <Button variant="secondary" icon={Eye} onClick={() => setPreviewing(true)}>{t('criteria.preview')}</Button>
+          </div>
+        </Section>
+        <Section title={t('criteria.section.offer')}>
         {field('proposed_service', 'text', { required: true })}
-        <CheckboxGroup legend={t('criteria.need_types')} values={NEED_TYPES} selected={state.need_types} labelOf={(value) => t(`needType.${value}`)} onChange={set('need_types')} required />
-        {field('accept_rule', 'textarea', { required: true, rows: 3, wide: true })}
-        {field('false_positives', 'textarea', { rows: 3, wide: true, help: t('criteria.onePerLine') })}
-        {field('employees_min', 'number')}
-        {field('employees_max', 'number')}
-        {field('revenue_min_usd', 'number', { help: t('criteria.usdHelp') })}
-        {field('revenue_max_usd', 'number', { help: t('criteria.usdHelp') })}
-        {field('revenue_floor_usd', 'number', { help: t('criteria.floorHelp') })}
+        <div />
         <Loaded result={services} skeleton={<SkeletonRows rows={2} />}>
           {(catalogue) => {
             const names = new Map(catalogue.map((service) => [service.code, language === 'he' ? service.name_he : service.name_en]));
             return (
-              <CheckboxGroup legend={t('criteria.service_codes')} values={catalogue.map((service) => service.code)} selected={state.service_codes}
+              <CheckboxGroup legend={t('criteria.service_codes')} info={t('criteria.info.service_codes')} values={catalogue.map((service) => service.code)} selected={state.service_codes}
                 labelOf={(code) => `${code} · ${names.get(code)}`} onChange={set('service_codes')} />
             );
           }}
         </Loaded>
-        <CheckboxGroup legend={t('criteria.sectors')} values={SECTORS.filter((s) => s !== 'unknown')} selected={state.sectors} labelOf={(value) => t(`sector.${value}`)} onChange={set('sectors')} />
-        {field('search_terms', 'textarea', { rows: 3, help: t('criteria.onePerLine') })}
-        {field('exclusions', 'textarea', { rows: 3, help: t('criteria.exclusionsHelp') })}
+        {user.role === 'admin' && (
+          <div className="sm:col-span-2">
+            <Button variant="secondary" size="sm" icon={Pencil} onClick={() => setEditingServices(true)}>{t('criteria.editServices')}</Button>
+          </div>
+        )}
+        </Section>
         {mode === 'version' && field('change_note', 'textarea', { required: true, rows: 2, wide: true, help: t('criteria.changeNoteHelp') })}
       </div>
+      {editingServices && <ServicesEditor onClose={() => { setEditingServices(false); services.reload(); }} />}
+      {previewing && <PromptPreview payload={previewPayload()} onClose={() => setPreviewing(false)} />}
       {submit.error && <ErrorBox message={submit.error} />}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" loading={submit.busy}>{mode === 'create' ? t('research.createMandate') : t('research.saveVersion')}</Button>

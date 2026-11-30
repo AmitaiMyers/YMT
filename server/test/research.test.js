@@ -751,3 +751,41 @@ test('Release 4: Gmail replies are read only from addresses we emailed, without 
   assert.deepEqual(await syncGmailReplies(db, google, ai, ids.shir), { checked: 1, added: 0 });
   assert.ok(db.prepare('SELECT gmail_checked_at FROM google_accounts WHERE user_id = ?').get(ids.shir).gmail_checked_at);
 });
+
+test('agent criteria: the team\'s own needs and detailed instructions reach the agent word for word; preview shows it', async () => {
+  const preview = await call('tom', 'POST', '/mandates/preview-prompt', {
+    code: 'SH9', name: 'Test', target_countries: ['India'], need_types: ['market_entry_distribution'], accept_rule: 'A named India initiative.',
+    proposed_service: 'Distributor search', extra_needs: ['Looking for a contract manufacturer in Gujarat'], instructions: 'Only companies with 50+ employees.\nPrefer listed companies.',
+  });
+  assert.equal(preview.status, 200, preview.data.error);
+  assert.match(preview.data.prompt, /Further needs that also qualify \(report them with need_type "other"\): Looking for a contract manufacturer in Gujarat/);
+  assert.match(preview.data.prompt, /Detailed instructions from YMT for this mandate \(follow them\):\nOnly companies with 50\+ employees\.\nPrefer listed companies\./);
+  const created = await call('tom', 'POST', '/mandates', {
+    code: 'SH9', name: 'Test', target_countries: ['India'], need_types: ['market_entry_distribution'], accept_rule: 'A named India initiative.',
+    proposed_service: 'Distributor search', extra_needs: ['Looking for a contract manufacturer'], instructions: 'Be precise.',
+  });
+  assert.equal(created.status, 201, created.data.error);
+  const version = db.prepare('SELECT need_types, extra_needs, instructions FROM mandate_versions WHERE id = (SELECT current_version_id FROM mandates WHERE code = ?)').get('SH9');
+  assert.deepEqual([JSON.parse(version.need_types), JSON.parse(version.extra_needs), version.instructions], [['market_entry_distribution', 'other'], ['Looking for a contract manufacturer'], 'Be precise.']);
+});
+
+test('the prompt preview works on a half-filled draft; saving needs a need (ticked or written)', async () => {
+  const draft = await call('tom', 'POST', '/mandates/preview-prompt', { target_countries: ['India'], instructions: 'Only listed companies.' });
+  assert.equal(draft.status, 200, draft.data.error);
+  assert.match(draft.data.prompt, /Only listed companies\./);
+  const none = await call('tom', 'POST', '/mandates', { code: 'SH8', name: 'X', target_countries: ['India'], accept_rule: 'x', proposed_service: 'x' });
+  assert.equal(none.data.error, 'Choose at least one need, or write your own');
+  const ownOnly = await call('tom', 'POST', '/mandates', { code: 'SH8', name: 'X', target_countries: ['India'], accept_rule: 'x', proposed_service: 'x', extra_needs: ['A Japanese partner'] });
+  assert.equal(ownOnly.status, 201, ownOnly.data.error);
+});
+
+test('agents: services can be renamed and added; own sectors and the companies already in the CRM reach the search', async () => {
+  const added = await call('tom', 'POST', '/services', { line: 'GL', name_he: 'שירות חדש', name_en: 'New service', status: 'in_build' });
+  assert.equal(added.status, 201, added.data.error);
+  assert.match(added.data.code, /^GL-\d+$/);
+  assert.equal((await call('tom', 'PATCH', `/services/${added.data.code}`, { name_en: 'Renamed service' })).data.name_en, 'Renamed service');
+  assert.equal((await call('shir', 'POST', '/services', { line: 'GL', name_he: 'x', name_en: 'x', status: 'ready' })).status, 403);
+  const preview = (await call('tom', 'POST', '/mandates/preview-prompt', { target_countries: ['India'], sectors: ['agri_food'], extra_sectors: ['Water technology'] })).data;
+  assert.match(preview.prompt, /Sectors: agri_food, Water technology/);
+  assert.match(preview.prompt, /Skip these companies, which YMT already has: /);
+});
