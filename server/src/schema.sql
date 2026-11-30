@@ -707,6 +707,17 @@ CREATE TABLE IF NOT EXISTS services (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+-- The team's own entries in the agent form's lists (30.11.2026): extra needs and sectors to tick, next to the fixed
+-- need types and sectors. A ticked entry is saved by its name in the version's extra_needs / extra_sectors.
+CREATE TABLE IF NOT EXISTS criteria_options (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('need', 'sector')),
+  name TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE (kind, name)
+);
+
 -- SHEPHA's exclusion list (imported from Excel by an admin; never sent to the AI). A match disqualifies a company.
 CREATE TABLE IF NOT EXISTS shepha_exclusions (
   id INTEGER PRIMARY KEY,

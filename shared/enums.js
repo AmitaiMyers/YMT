@@ -145,3 +145,7 @@ export const CLOSE_REASONS = ['no_answer', 'not_interested', 'not_relevant', 'ot
 export const NEEDS_YOU_ACTIONS = ['decide', 'assign', 'pick_contact', 'find_route', 'draft_message', 'send', 'followup', 'answer', 'schedule', 'summarize', 'close'];
 export const JOURNEY_ACTIONS = ['decide', 'assign', 'pick_contact', 'find_route', 'draft_message', 'send', 'wait', 'followup', 'answer', 'schedule',
   'meeting_upcoming', 'summarize', 'close', 'done'];
+
+// ---------------------------------------------------------------- Agent form lists (30.11.2026)
+// The team's own entries in the agent form's "needs" and "sectors" lists, next to the fixed ones above (criteria_options).
+export const CRITERIA_OPTION_KINDS = ['need', 'sector'];

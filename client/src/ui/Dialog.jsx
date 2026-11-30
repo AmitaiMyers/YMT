@@ -35,7 +35,8 @@ export function Dialog({ open, onClose, title, description, children, footer, va
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       className={`ui-dialog ${isSheet ? 'ui-sheet' : ''}`}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      // React hands a dialog's cancel (Escape) to the dialogs around it too: only the one that was cancelled closes.
+      onCancel={(event) => { event.preventDefault(); if (event.target === ref.current) onClose(); }}
       onClick={(event) => { if (event.target === ref.current) onClose(); }}
     >
       {open && (

@@ -71,6 +71,7 @@ const DYNAMIC_KEYS = {
   'journey.state': ['done', 'current', 'todo', 'lost', 'skipped'],
   // Closing a company (30.11.2026)
   closeReason: [...enums.CLOSE_REASONS, 'unknown'],
+  'criteriaOptions.title': enums.CRITERIA_OPTION_KINDS, 'criteriaOptions.new': enums.CRITERIA_OPTION_KINDS, 'criteriaOptions.edit': enums.CRITERIA_OPTION_KINDS,
   'criteria.info': ['code', 'name', 'target_countries', 'need_types', 'extra_needs', 'accept_rule', 'false_positives', 'revenue_min_usd', 'revenue_floor_usd', 'revenue_max_usd', 'employees_min', 'employees_max', 'sectors', 'extra_sectors', 'search_terms', 'exclusions', 'instructions', 'proposed_service', 'service_codes', 'change_note'],
   'services.new': ['line', 'name_he', 'name_en', 'status'], 'services.line': ['IL', 'GL'], services: ['name_heOf', 'name_enOf'],
   manualStage: ['review', 'approved', 'meeting', 'quote', 'won', 'rejected', 'deferred'],
