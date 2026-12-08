@@ -3,19 +3,20 @@
 
 import { Router } from 'express';
 import { parseBody, parseId, parseOptionalEnum } from '../validate.js';
-import { insert, update, findById, transaction, audit, nowIso } from '../db.js';
+import { insert, update, findById, transaction, audit, nowIso, getSettings, getNumericSetting } from '../db.js';
 import { badRequest, forbidden, conflict, notFound, HttpError } from '../http.js';
 import { requireAdmin } from '../auth.js';
 import {
   NEED_TYPES, SECTORS, RELATIONSHIP_ROLES, REVIEW_DECISIONS, REJECT_REASONS, MANDATE_STATUSES, MANDATE_SCHEDULES,
-  ISRAEL_CONNECTIONS, EXAMPLE_LABELS, AI_PROVIDERS, AI_TASKS, MAX_RUN_BATCH, REVIEWABLE_STATUSES, DEAL_MODELS, DEPARTMENTS, LANGUAGES,
+  ISRAEL_CONNECTIONS, EXAMPLE_LABELS, AI_PROVIDERS, AI_TASKS, MIN_RUN_BATCH, MAX_RUN_BATCH, REVIEWABLE_STATUSES, DEAL_MODELS, DEPARTMENTS, LANGUAGES,
   TRIGGER_KINDS, ORIGINATOR_KINDS, PROPOSAL_DISMISS_REASONS, PREFERRED_CHANNELS, SERVICE_STATUSES, SERVICE_LINES, LIVE_TRIGGER_KINDS, CLOSE_REASONS, NEEDS_YOU_ACTIONS,
 } from '../constants.js';
 import { loadMandate, findVersion, createMandate, createVersion, parseVersion, CRITERIA_FIELDS } from '../research/mandates.js';
 import { findExistingCompany, normalizeUrl, normalizeName, employeeBand, revenueBand } from '../research/classification.js';
 import { budgetStatus } from '../ai/service.js';
 import { requeueWaiting } from '../research/worker.js';
-import { queueContactSearch, knownCompanyNames } from '../research/runner.js';
+import { queueContactSearch, skippedCompanies, isoDay, publishedAfterFor } from '../research/runner.js';
+import { agentPromptMarkdown } from '../research/promptExport.js';
 import { scoreOpportunity, servicesMap } from '../research/scoring.js';
 import { loadServices } from '../research/catalogue.js';
 import { replaceExclusions, MAX_EXCLUSION_ROWS } from '../research/exclusions.js';
@@ -26,14 +27,15 @@ import { journeyFor } from '../research/journey.js';
 import { discoverRequest } from '../research/tasks.js';
 import { openDeal, openDefaultDeal } from '../research/deals.js';
 import { NOT_BLOCKED_SQL, findBlock, blockCompany } from '../research/blocked.js';
+import { CRITERIA_LIMITS } from '../../../shared/criteriaLimits.js';
 
 const MANDATE_FIELDS_SPEC = {
-  name: { type: 'string', max: 120 },
+  name: { type: 'string', ...CRITERIA_LIMITS.name },
   owner_id: { type: 'id' },
   status: { type: 'string', enum: MANDATE_STATUSES },
   schedule: { type: 'string', enum: MANDATE_SCHEDULES },
   schedule_weekday: { type: 'int', min: 0, max: 6 },
-  default_batch: { type: 'int', min: 1, max: MAX_RUN_BATCH },
+  default_batch: { type: 'int', min: MIN_RUN_BATCH, max: MAX_RUN_BATCH },
   freshness_days: { type: 'int', min: 7, max: 1095 },
   weekly_watch_list_id: { type: 'id' },
   default_workflow_id: { type: 'id' },
@@ -41,30 +43,31 @@ const MANDATE_FIELDS_SPEC = {
 };
 
 const CRITERIA_SPEC = {
-  target_countries: { type: 'list', required: true, minItems: 1, maxItems: 20, itemMax: 100 },
+  target_countries: { type: 'list', required: true, minItems: 1, ...CRITERIA_LIMITS.target_countries },
   need_types: { type: 'list', enum: NEED_TYPES }, // or only the team's own needs (extra_needs); one of the two is required
-  accept_rule: { type: 'text', required: true, max: 1000 },
-  false_positives: { type: 'list', maxItems: 20, itemMax: 300 },
+  accept_rule: { type: 'text', required: true, ...CRITERIA_LIMITS.accept_rule },
+  false_positives: { type: 'list', ...CRITERIA_LIMITS.false_positives },
   employees_min: { type: 'int', min: 0 },
   employees_max: { type: 'int', min: 0 },
   revenue_min_usd: { type: 'int', min: 0 },
   revenue_max_usd: { type: 'int', min: 0 },
   sectors: { type: 'list', enum: SECTORS },
-  search_terms: { type: 'list', maxItems: 30, itemMax: 100 },
-  exclusions: { type: 'list', maxItems: 100, itemMax: 200 },
-  proposed_service: { type: 'string', required: true, max: 300 },
+  search_terms: { type: 'list', ...CRITERIA_LIMITS.search_terms },
+  exclusions: { type: 'list', ...CRITERIA_LIMITS.exclusions },
+  proposed_service: { type: 'string', required: true, ...CRITERIA_LIMITS.proposed_service },
   revenue_floor_usd: { type: 'int', min: 0 },
   service_codes: { type: 'list', maxItems: 60 },
-  extra_needs: { type: 'list', maxItems: 20, itemMax: 300 },
-  extra_sectors: { type: 'list', maxItems: 20, itemMax: 100 },
-  instructions: { type: 'text', max: 8000 },
+  extra_needs: { type: 'list', ...CRITERIA_LIMITS.extra_needs },
+  extra_sectors: { type: 'list', ...CRITERIA_LIMITS.extra_sectors },
+  instructions: { type: 'text', ...CRITERIA_LIMITS.instructions },
 };
 
 const PREVIEW_FRESHNESS_DAYS = 365;
-const PREVIEW_BATCH = 5;
 const PREVIEW_KNOWN_SHOWN = 15; // the preview names a few of the companies the search skips, then how many more
-const CREATE_MANDATE_SPEC = { code: { type: 'string', required: true, max: 12 }, ...MANDATE_FIELDS_SPEC, name: { type: 'string', required: true, max: 120 }, ...CRITERIA_SPEC };
-const VERSION_SPEC = { ...CRITERIA_SPEC, change_note: { type: 'text', required: true, max: 500 } };
+const CREATE_MANDATE_SPEC = {
+  code: { type: 'string', required: true, ...CRITERIA_LIMITS.code }, ...MANDATE_FIELDS_SPEC, name: { type: 'string', required: true, ...CRITERIA_LIMITS.name }, ...CRITERIA_SPEC,
+};
+const VERSION_SPEC = { ...CRITERIA_SPEC, change_note: { type: 'text', required: true, ...CRITERIA_LIMITS.change_note } };
 // The board's "Run agent on N companies": one research run per card, queued one after the other.
 // For the outreach report: what counts as a yes or a no from a company.
 const POSITIVE_REPLIES = ['interested', 'question', 'referral'];
@@ -81,7 +84,7 @@ const CLOSE_SPEC = {
   dont_suggest: { type: 'bool' },
 };
 const BATCH_RESEARCH_SPEC = { opportunity_ids: { type: 'list', required: true, minItems: 1, maxItems: 100 } };
-const RUN_SPEC = { batch_size: { type: 'int', required: true, min: 1, max: MAX_RUN_BATCH }, watch_list_id: { type: 'id' } };
+const RUN_SPEC = { batch_size: { type: 'int', required: true, min: MIN_RUN_BATCH, max: MAX_RUN_BATCH }, watch_list_id: { type: 'id' } };
 const DECISION_SPEC = {
   decision: { type: 'string', required: true, enum: REVIEW_DECISIONS },
   reason: { type: 'string', enum: REJECT_REASONS },
@@ -335,17 +338,33 @@ export function researchRoutes(db, { ai }) {
   router.post('/mandates/preview-prompt', (req, res) => {
     // A draft is fine: nothing is required here, empty fields read as empty.
     const draftSpec = Object.fromEntries(Object.entries(CRITERIA_SPEC).map(([key, { required, minItems, ...rest }]) => [key, rest]));
-    const { code, name, ...values } = parseBody({ code: { type: 'string', max: 12 }, name: { type: 'string', max: 120 }, ...draftSpec }, req.body);
+    const { code, name, ...values } = parseBody({ code: { type: 'string', ...CRITERIA_LIMITS.code }, name: { type: 'string', ...CRITERIA_LIMITS.name }, ...draftSpec }, req.body);
     const empty = { list: [], int: null };
     const version = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value ?? (CRITERIA_SPEC[key].type in empty ? empty[CRITERIA_SPEC[key].type] : '')]));
     if (version.extra_needs.length > 0 && !version.need_types.includes('other')) version.need_types = [...version.need_types, 'other'];
-    const publishedAfter = new Date(Date.now() - PREVIEW_FRESHNESS_DAYS * 86400000).toISOString().slice(0, 10);
-    const known = knownCompanyNames(db);
+    const now = new Date();
+    const known = skippedCompanies(db);
     const request = discoverRequest({
-      mandate: { code: code ?? 'NEW', name: name ?? '' }, version, batchSize: PREVIEW_BATCH, publishedAfter,
+      mandate: { code: code ?? 'NEW', name: name ?? '' }, version, batchSize: MIN_RUN_BATCH,
+      publishedAfter: publishedAfterFor(PREVIEW_FRESHNESS_DAYS, now), today: isoDay(now),
       knownCompanies: known.length > PREVIEW_KNOWN_SHOWN ? [...known.slice(0, PREVIEW_KNOWN_SHOWN), `… and ${known.length - PREVIEW_KNOWN_SHOWN} more`] : known,
     });
     res.json({ system: request.system, prompt: request.prompt });
+  });
+
+  /** The agent's whole prompt as a Markdown file (08.12.2026), to read or analyse outside the CRM. Who can run it can export it. */
+  router.get('/mandates/:id/prompt.md', (req, res) => {
+    const mandate = loadMandate(db, parseId(req.params.id));
+    assertMandateManager(req.user, mandate);
+    const owner = mandate.owner_id === null ? null : findById(db, 'users', mandate.owner_id);
+    const weeklyList = mandate.weekly_watch_list_id === null ? null : findById(db, 'watch_lists', mandate.weekly_watch_list_id);
+    const markdown = agentPromptMarkdown({
+      mandate, ownerName: owner ? owner.display_name : null, weeklyListName: weeklyList ? weeklyList.name : null,
+      aiTasks: JSON.parse(getSettings(db).ai_tasks), monthlyCapUsd: getNumericSetting(db, 'ai_monthly_cap_usd'),
+      services: loadServices(db), skipped: skippedCompanies(db), now: new Date(),
+    });
+    audit(db, req.user.id, 'mandate.prompt_exported', 'mandates', mandate.id, mandate.code);
+    res.attachment(`agent-${mandate.code}-prompt.md`).send(markdown);
   });
 
   router.post('/mandates', requireAdmin, (req, res) => {
@@ -357,7 +376,7 @@ export function researchRoutes(db, { ai }) {
     if (values.status === 'active' && values.owner_id === null) throw badRequest('An active mandate needs an owner');
     const id = createMandate(db, {
       code: values.code, name: values.name, owner_id: values.owner_id, schedule: values.schedule ?? 'off',
-      schedule_weekday: values.schedule_weekday ?? 0, default_batch: values.default_batch ?? 5, freshness_days: values.freshness_days ?? 183,
+      schedule_weekday: values.schedule_weekday ?? 0, default_batch: values.default_batch ?? MIN_RUN_BATCH, freshness_days: values.freshness_days ?? 183,
     }, criteriaFrom(values), req.user.id);
     if (values.status === 'active') update(db, 'mandates', id, { status: 'active' });
     audit(db, req.user.id, 'mandate.created', 'mandates', id, values.code);

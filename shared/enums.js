@@ -96,6 +96,8 @@ export const REVENUE_BANDS = [
   { band: 'large', min: 100_000_000, max: 500_000_000 },
   { band: 'enterprise', min: 500_000_000, max: Infinity },
 ];
+// Companies one agent run looks for (08.12.2026: 10–20 per run; it searches up to three rounds to reach the number).
+export const MIN_RUN_BATCH = 10;
 export const MAX_RUN_BATCH = 20;
 
 // ---------------------------------------------------------------- Lead-finding agent spec (22.11.2026)

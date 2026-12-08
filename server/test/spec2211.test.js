@@ -223,7 +223,7 @@ test('SHEPHA list: admin-only Excel import that replaces the previous list', asy
 
 test('a SH1 run: disqualifiers, market rule, revenue floor and Defer; every drop is logged with its reason', async () => {
   assert.equal((await call('tom', 'PATCH', `/mandates/${sh1()}`, { owner_id: users.shir, status: 'active' })).status, 200);
-  const run = await call('shir', 'POST', `/mandates/${sh1()}/runs`, { batch_size: 9 });
+  const run = await call('shir', 'POST', `/mandates/${sh1()}/runs`, { batch_size: 10 });
   assert.equal(run.status, 201);
   while (await processNext(db, ai, NOW)) { /* run, then the contact searches */ }
   const done = (await call('shir', 'GET', `/research/runs/${run.data.id}`)).data;

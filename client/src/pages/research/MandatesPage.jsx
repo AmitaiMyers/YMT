@@ -13,7 +13,7 @@ import { EntityForm, FieldRow, FieldInput, INPUT_CLASS } from '../../components/
 import { useEnumOptions } from '../../enumOptions.js';
 import { BudgetBar, RunStatus, useCost } from './researchUi.jsx';
 import { CriteriaForm } from './CriteriaForm.jsx';
-import { AI_TASKS, MAX_RUN_BATCH } from '../../../../shared/enums.js';
+import { AI_TASKS, MIN_RUN_BATCH, MAX_RUN_BATCH } from '../../../../shared/enums.js';
 
 const POLL_MS = 5000;
 const ACTIVE_RUN = ['queued', 'running'];
@@ -34,11 +34,12 @@ export function RunForm({ mandate, onQueued, onCancel }) {
   const [listId, setListId] = useState('');
   const lists = useLoad('/watch-lists');
   const run = useAction(async () => onQueued(await post(`/mandates/${mandate.id}/runs`, { batch_size: Number(size), watch_list_id: listId === '' ? null : Number(listId) })));
-  const valid = Number.isInteger(Number(size)) && Number(size) >= 1 && Number(size) <= MAX_RUN_BATCH;
+  const valid = Number.isInteger(Number(size)) && Number(size) >= MIN_RUN_BATCH && Number(size) <= MAX_RUN_BATCH;
+  const range = { min: MIN_RUN_BATCH, max: MAX_RUN_BATCH };
   return (
     <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); run.run(); }}>
-      <FieldRow field={{ name: 'batch', label: t('research.batchSize', { max: MAX_RUN_BATCH }), required: true }} inputId="run-batch">
-        <FieldInput field={{ name: 'batch', type: 'number', required: true, min: 1 }} inputId="run-batch" value={size} onChange={setSize} />
+      <FieldRow field={{ name: 'batch', label: t('research.batchSize', range), required: true, help: t('research.batchHelp') }} inputId="run-batch" errorId="run-batch-hint">
+        <FieldInput field={{ name: 'batch', type: 'number', required: true, min: MIN_RUN_BATCH, max: MAX_RUN_BATCH }} inputId="run-batch" errorId="run-batch-hint" value={size} onChange={setSize} />
       </FieldRow>
       <FieldRow field={{ name: 'source', label: t('research.searchSource'), help: t('research.searchSourceHelp') }} inputId="run-source" errorId="run-source-hint">
         <select id="run-source" aria-describedby="run-source-hint" className={`${INPUT_CLASS} border-line-strong`} value={listId} onChange={(event) => setListId(event.target.value)}>
@@ -50,7 +51,7 @@ export function RunForm({ mandate, onQueued, onCancel }) {
       </FieldRow>
       {run.error && <ErrorBox message={run.error} />}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" icon={Play} loading={run.busy} disabled={!valid} disabledReason={t('research.batchInvalid', { max: MAX_RUN_BATCH })}>{t('research.runNow')}</Button>
+        <Button type="submit" icon={Play} loading={run.busy} disabled={!valid} disabledReason={t('research.batchInvalid', range)}>{t('research.runNow')}</Button>
         <Button variant="secondary" onClick={onCancel}>{t('common.cancel')}</Button>
       </div>
     </form>

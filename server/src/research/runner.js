@@ -14,14 +14,14 @@ import { loadMandates, findVersion } from './mandates.js';
 import { entriesPerRun, pickEntries, recordChecks, matchEntry } from './watchLists.js';
 import {
   discoverRequest, parseCandidates, parseCandidate, classifyRequest, parseClassification, judgeRequest, parseJudgement,
-  InvalidResultError, contactsRequest, parseContacts, parseContact, parseCompanyRoutes, MAX_CONTACTS,
+  InvalidResultError, contactsRequest, parseContacts, parseContact, parseCompanyRoutes, MAX_CONTACTS, SEARCH_ROUNDS,
 } from './tasks.js';
 
 const DAY_MS = 86400000;
 // Every company already in the CRM is skipped by the search (30.11.2026); the cap only guards the prompt's size.
 const KNOWN_COMPANIES_IN_PROMPT = 3000;
-// Candidates the discovery may return beyond the batch, to make up for ones that fail checks.
-const EXTRA_CANDIDATES = 3;
+// Candidates one search round may return beyond what the run still needs, to make up for ones that fail checks.
+export const EXTRA_CANDIDATES = 3;
 
 const COMPANY_COLUMNS = ['parent_company', 'business_unit', 'israel_connection', 'incorporation_country', 'hq_country', 'model_primary',
   'model_secondary', 'sector', 'subsector', 'employees_min', 'employees_max', 'employees_as_of', 'revenue_usd_min', 'revenue_usd_max',
@@ -31,9 +31,30 @@ const MIN_EMPLOYEES_WITHOUT_RANGE = 10;
 // Market statuses that make the company the wrong buyer for an entry mandate (decision 5).
 const ESTABLISHED_STATUSES = ['established', 'main_market'];
 
-export function knownCompanyNames(db) {
+/** "Name (domain)": how the search is told which companies to skip. */
+function skipName(name, website) {
+  const domain = normalizeDomain(website);
+  return domain ? `${name} (${domain})` : name;
+}
+
+function knownCompanyNames(db) {
   return db.prepare('SELECT name, website FROM companies ORDER BY id DESC LIMIT ?').all(KNOWN_COMPANIES_IN_PROMPT)
-    .map((row) => (normalizeDomain(row.website) ? `${row.name} (${normalizeDomain(row.website)})` : row.name));
+    .map((row) => skipName(row.name, row.website));
+}
+
+/** Every company a search is told to skip: those already in the CRM and those on the "Don't suggest" list. */
+export function skippedCompanies(db) {
+  return [...new Set([...knownCompanyNames(db), ...blockedNames(db)])];
+}
+
+/** The date the search counts back from (LinkedIn shows "2w", "3mo"). */
+export function isoDay(now) {
+  return now.toISOString().slice(0, 10);
+}
+
+/** The oldest publication date a search accepts: `freshnessDays` before `now`. */
+export function publishedAfterFor(freshnessDays, now) {
+  return isoDay(new Date(now.getTime() - freshnessDays * DAY_MS));
 }
 
 /** The stored source for a URL (one row per canonical URL). */
@@ -229,7 +250,7 @@ async function researchCard(db, ai, { run, runMandate, services, publishedAfter,
   const evidence = findById(db, 'sources', card.evidence_source_id);
   const listed = [{ name: company.name, website: company.website, domain: normalizeDomain(company.website) }];
   const discovery = await ai.call('discover', discoverRequest({
-    mandate: runMandate, version: runMandate.version, batchSize: 1, knownCompanies: [], publishedAfter, watchCompanies: listed,
+    mandate: runMandate, version: runMandate.version, batchSize: 1, knownCompanies: [], publishedAfter, today: isoDay(now), watchCompanies: listed,
   }), { runId: run.id, now });
   stats.companies_checked = 1;
   const searchSources = new Set(discovery.sources.map((s) => normalizeUrl(s.url)));
@@ -333,11 +354,50 @@ function finishRun(db, runId, values) {
   update(db, 'research_runs', runId, { ...values, cost_usd: cost, finished_at: nowIso() });
 }
 
+/**
+ * Check and store one search round's candidates until the run has its companies. Every company looked at is added to
+ * `checked` (as the search's skip list names it), whatever the outcome; the counts go to `stats`.
+ */
+async function processCandidates(db, ai, { run, runMandate, mandates, services, watched, rawCandidates, searchSources, checked, stats, now }) {
+  for (const raw of rawCandidates) {
+    if (stats.cards_created >= run.batch_size) break;
+    let outcome;
+    try {
+      // A result that breaks the contract is counted and skipped; it must not stop the rest of the batch.
+      // Only InvalidResultError is handled here: AI, budget and database errors still stop the run.
+      const parsed = parseCandidate(raw, now);
+      const name = skipName(parsed.companyName, parsed.website);
+      const seen = checked.has(name); // the search named it again although this run already checked it: no second AI cost
+      checked.add(name);
+      const entry = watched === null ? null : matchEntry(watched, parsed);
+      // Watch-list runs report listed companies only; the listed website fills in when the search gave none.
+      const candidate = entry && !parsed.website ? { ...parsed, website: entry.website } : parsed;
+      const listed = watched === null || entry !== null;
+      const verifiable = searchSources.has(normalizeUrl(candidate.sourceUrl)); // else the URL may be invented
+      if (seen) outcome = 'duplicate';
+      else if (!listed) outcome = 'filtered';
+      else if (!verifiable) outcome = recordDrop(db, run.id, candidate, 'unverifiable_source');
+      else if (isStale(candidate.publishedOn, runMandate.freshness_days, now)) outcome = recordDrop(db, run.id, candidate, 'stale', candidate.publishedOn);
+      else outcome = await processCandidate(db, ai, { run, runMandate, mandates, candidate, searchSources, services, now });
+    } catch (error) {
+      if (!(error instanceof InvalidResultError)) throw error;
+      const name = typeof raw.company_name === 'string' && raw.company_name.trim() !== '' ? raw.company_name.trim() : 'unknown';
+      if (name !== 'unknown') checked.add(name);
+      outcome = recordDrop(db, run.id, { companyName: name, website: null, sourceUrl: null }, 'invalid_result', error.message);
+    }
+    if (outcome === 'created') stats.cards_created += 1;
+    if (outcome === 'duplicate') stats.duplicates += 1;
+    if (outcome === 'filtered') stats.filtered += 1;
+  }
+}
+
 /** Run one queued research run to the end. Budget exhaustion pauses it ('waiting_budget'); other errors fail it. */
 export async function executeRun(db, ai, runId, now = new Date()) {
   const run = findById(db, 'research_runs', runId);
   update(db, 'research_runs', runId, { status: 'running', started_at: nowIso(), error: null });
-  const stats = { candidates_found: 0, cards_created: 0, duplicates: 0, filtered: 0, companies_checked: 0 };
+  // A run the monthly cap paused starts again from its first round; the cards it already made count towards its size.
+  const made = db.prepare('SELECT COUNT(*) AS n FROM opportunities WHERE run_id = ?').get(runId).n;
+  const stats = { candidates_found: 0, cards_created: made, duplicates: 0, filtered: 0, companies_checked: 0 };
 
   try {
     const mandates = loadMandates(db);
@@ -345,7 +405,7 @@ export async function executeRun(db, ai, runId, now = new Date()) {
     if (!base) throw new Error(`Mandate #${run.mandate_id} not found`);
     const runMandate = { ...base, version: findVersion(db, run.mandate_version_id) };
     const services = loadServices(db);
-    const publishedAfter = new Date(now.getTime() - base.freshness_days * DAY_MS).toISOString().slice(0, 10);
+    const publishedAfter = publishedAfterFor(base.freshness_days, now);
 
     if (run.opportunity_id !== null) {
       await researchCard(db, ai, { run, runMandate, services, publishedAfter, now, stats });
@@ -354,41 +414,23 @@ export async function executeRun(db, ai, runId, now = new Date()) {
     }
     const watched = run.watch_list_id === null ? null : pickEntries(db, run.watch_list_id, base.id, entriesPerRun(run.batch_size));
     if (watched !== null && watched.length === 0) throw new Error('The watch list has no companies the agents may check (the rest are on the "Don\'t suggest" list)');
-    const discovery = await ai.call('discover', discoverRequest({
-      mandate: runMandate, version: runMandate.version, batchSize: run.batch_size, knownCompanies: [...new Set([...knownCompanyNames(db), ...blockedNames(db)])], publishedAfter,
-      watchCompanies: watched,
-    }), { runId, now });
-    if (watched !== null) {
-      recordChecks(db, watched, base.id, runId, now); // checked even when nothing was found, so the rotation moves on
-      stats.companies_checked = watched.length;
-    }
-    const searchSources = new Set(discovery.sources.map((s) => normalizeUrl(s.url)));
-    const rawCandidates = parseCandidates(discovery.input).slice(0, run.batch_size + EXTRA_CANDIDATES);
-    stats.candidates_found = rawCandidates.length;
-
-    for (const raw of rawCandidates) {
-      if (stats.cards_created >= run.batch_size) break;
-      let outcome;
-      try {
-        // A result that breaks the contract is counted and skipped; it must not stop the rest of the batch.
-        // Only InvalidResultError is handled here: AI, budget and database errors still stop the run.
-        const parsed = parseCandidate(raw, now);
-        const entry = watched === null ? null : matchEntry(watched, parsed);
-        // Watch-list runs report listed companies only; the listed website fills in when the search gave none.
-        const candidate = entry && !parsed.website ? { ...parsed, website: entry.website } : parsed;
-        const listed = watched === null || entry !== null;
-        const verifiable = searchSources.has(normalizeUrl(candidate.sourceUrl)); // else the URL may be invented
-        if (!listed) outcome = 'filtered';
-        else if (!verifiable) outcome = recordDrop(db, runId, candidate, 'unverifiable_source');
-        else if (isStale(candidate.publishedOn, base.freshness_days, now)) outcome = recordDrop(db, runId, candidate, 'stale', candidate.publishedOn);
-        else outcome = await processCandidate(db, ai, { run, runMandate, mandates, candidate, searchSources, services, now });
-      } catch (error) {
-        if (!(error instanceof InvalidResultError)) throw error;
-        outcome = recordDrop(db, runId, { companyName: typeof raw.company_name === 'string' ? raw.company_name : 'unknown', website: null, sourceUrl: null }, 'invalid_result', error.message);
+    // An open search tries up to three rounds (web, LinkedIn, web) until the run has its companies; a watch-list check is one.
+    const rounds = watched === null ? SEARCH_ROUNDS.length : 1;
+    const checked = new Set(); // every company this run looked at: later rounds skip them
+    for (let round = 1; round <= rounds && stats.cards_created < run.batch_size; round += 1) {
+      const needed = run.batch_size - stats.cards_created;
+      const discovery = await ai.call('discover', discoverRequest({
+        mandate: runMandate, version: runMandate.version, batchSize: needed, publishedAfter, today: isoDay(now), watchCompanies: watched, round,
+        knownCompanies: [...new Set([...skippedCompanies(db), ...checked])],
+      }), { runId, now });
+      if (watched !== null) {
+        recordChecks(db, watched, base.id, runId, now); // checked even when nothing was found, so the rotation moves on
+        stats.companies_checked = watched.length;
       }
-      if (outcome === 'created') stats.cards_created += 1;
-      if (outcome === 'duplicate') stats.duplicates += 1;
-      if (outcome === 'filtered') stats.filtered += 1;
+      const rawCandidates = parseCandidates(discovery.input).slice(0, needed + EXTRA_CANDIDATES);
+      stats.candidates_found += rawCandidates.length;
+      const searchSources = new Set(discovery.sources.map((source) => normalizeUrl(source.url)));
+      await processCandidates(db, ai, { run, runMandate, mandates, services, watched, rawCandidates, searchSources, checked, stats, now });
     }
     finishRun(db, runId, { ...stats, status: 'done' });
   } catch (error) {

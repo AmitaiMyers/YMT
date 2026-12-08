@@ -3,21 +3,21 @@
 
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Play, Pencil, Trash2, Scale, CircleCheck, CircleX } from 'lucide-react';
+import { Play, Pencil, Trash2, Scale, CircleCheck, CircleX, FileDown } from 'lucide-react';
 import { useI18n, useFormat } from '../../i18n/I18nProvider.jsx';
 import { useLoad, useAction } from '../../hooks/useApi.js';
 import { post, patch, del } from '../../api.js';
 import { useAuth } from '../../auth/AuthProvider.jsx';
 import {
   Card, Loaded, PageHeader, DefinitionList, Table, Button, Dialog, ErrorBox, SkeletonRows, StatusBadge, statusTone, Badge,
-  useToast, usePrompt, useConfirm,
+  useToast, usePrompt, useConfirm, buttonClasses,
 } from '../../ui/index.js';
 import { EntityForm, FieldRow, FieldInput } from '../../components/EntityForm.jsx';
 import { useEnumOptions } from '../../enumOptions.js';
 import { RunStatus, VerdictBadge, useCost } from './researchUi.jsx';
 import { CriteriaForm } from './CriteriaForm.jsx';
 import { RunDialog, usePolling } from './MandatesPage.jsx';
-import { MANDATE_STATUSES, MANDATE_SCHEDULES, WEEKDAYS, DEAL_MODELS } from '../../../../shared/enums.js';
+import { MANDATE_STATUSES, MANDATE_SCHEDULES, WEEKDAYS, DEAL_MODELS, MIN_RUN_BATCH, MAX_RUN_BATCH } from '../../../../shared/enums.js';
 
 const ACTIVE = ['queued', 'running'];
 
@@ -43,7 +43,7 @@ function SettingsCard({ mandate, onSaved }) {
               { name: 'status', label: t('research.status'), type: 'select', required: true, options: options('mandateStatus', MANDATE_STATUSES) },
               { name: 'schedule', label: t('research.schedule'), type: 'select', required: true, options: options('mandateSchedule', MANDATE_SCHEDULES) },
               { name: 'schedule_weekday', label: t('research.weekday'), type: 'select', required: true, options: WEEKDAYS.map((day) => ({ value: String(day), label: t(`weekday.${day}`) })) },
-              { name: 'default_batch', label: t('research.defaultBatch'), type: 'number', required: true, min: 1 },
+              { name: 'default_batch', label: t('research.defaultBatch'), type: 'number', required: true, min: MIN_RUN_BATCH, max: MAX_RUN_BATCH, help: t('research.defaultBatchHelp', { min: MIN_RUN_BATCH, max: MAX_RUN_BATCH }) },
               { name: 'freshness_days', label: t('research.freshnessDays'), type: 'number', required: true, min: 7, help: t('research.freshnessHelp') },
               { name: 'weekly_watch_list_id', label: t('research.weeklySource'), type: 'select', help: t('research.weeklySourceHelp'),
                 options: watchLists.filter((w) => w.entry_count > 0).map((w) => ({ value: String(w.id), label: w.name })) },
@@ -262,7 +262,16 @@ export function MandatePage() {
               <div className="text-[13px] text-subtle">{r.watch_list_name ? t('research.checkedFromList', { count: r.companies_checked, name: r.watch_list_name }) : t('research.openSearch')}</div>
             </div>
           ) },
-          { key: 'status', label: t('research.status'), render: (r) => <div className="flex flex-col items-start gap-1"><RunStatus status={r.status} />{r.error && <span className="text-[13px] text-danger-fg"><bdi>{r.error}</bdi></span>}</div> },
+          { key: 'status', label: t('research.status'), render: (r) => (
+            <div className="flex flex-col items-start gap-1">
+              <RunStatus status={r.status} />
+              {r.error && <span className="text-[13px] text-danger-fg"><bdi>{r.error}</bdi></span>}
+              {/* An open search that ended short found no more matches (since 08.12.2026 after up to three rounds): say so. */}
+              {r.status === 'done' && r.watch_list_id === null && r.opportunity_id === null && r.cards_created < r.batch_size && (
+                <span className="max-w-64 text-[13px] text-subtle">{t('research.runShort', { count: r.cards_created, size: r.batch_size })}</span>
+              )}
+            </div>
+          ) },
           { key: 'batch_size', label: t('research.batch'), numeric: true },
           { key: 'cards_created', label: t('research.cards'), numeric: true },
           { key: 'duplicates', label: t('research.duplicates'), numeric: true },
@@ -282,7 +291,13 @@ export function MandatePage() {
                 </span>
               )}
               actions={canEdit ? (
-                <Button icon={Play} disabled={mandate.owner_id === null} disabledReason={t('research.needsOwner')} onClick={() => setRunning(true)}>{t('research.run')}</Button>
+                <>
+                  {/* The whole prompt as a file, to read or analyse outside the CRM (server: research/promptExport.js). */}
+                  <a href={`/api/mandates/${mandate.id}/prompt.md`} download title={t('research.exportPromptHint')} className={buttonClasses({ variant: 'secondary' })}>
+                    <FileDown aria-hidden="true" size={16} />{t('research.exportPrompt')}
+                  </a>
+                  <Button icon={Play} disabled={mandate.owner_id === null} disabledReason={t('research.needsOwner')} onClick={() => setRunning(true)}>{t('research.run')}</Button>
+                </>
               ) : null}
             />
             <div className="space-y-6">

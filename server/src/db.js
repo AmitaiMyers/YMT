@@ -3,7 +3,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_SETTINGS, DEFAULT_WORKFLOWS, DEFAULT_DISCOVERY_QUESTIONS, MANDATE_SPEC } from './constants.js';
+import { DEFAULT_SETTINGS, DEFAULT_WORKFLOWS, DEFAULT_DISCOVERY_QUESTIONS, MANDATE_SPEC, MIN_RUN_BATCH } from './constants.js';
 import { DEFAULT_TEMPLATES } from './defaultTemplates.js';
 import { notFound } from './http.js';
 import { seedMandates, applySpec2211, applySearchTerms2511 } from './research/mandates.js';
@@ -120,6 +120,8 @@ function seedDefaults(db) {
     if (!seeded && marker.value === '2026-11-22') applySearchTerms2511(db);
     db.prepare("UPDATE settings SET value = ? WHERE key = 'mandate_spec'").run(MANDATE_SPEC);
   }
+  // 08.12.2026: a run looks for 10–20 companies; agents saved with a smaller run size move up to the minimum.
+  db.prepare('UPDATE mandates SET default_batch = ? WHERE default_batch < ?').run(MIN_RUN_BATCH, MIN_RUN_BATCH);
 }
 
 // ------------------------------------------------------------------ generic helpers

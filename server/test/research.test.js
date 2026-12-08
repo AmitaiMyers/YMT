@@ -314,19 +314,35 @@ test('mandates: seeded, owners assigned by admins only, active needs an owner', 
     const patched = await call('tom', 'PATCH', `/mandates/${mandateId(code)}`, { owner_id: ids[owner], status: 'active' });
     assert.equal(patched.status, 200);
   }
-  assert.equal((await call('omer', 'POST', `/mandates/${mandateId('SH2')}/runs`, { batch_size: 3 })).status, 403);
+  assert.equal((await call('omer', 'POST', `/mandates/${mandateId('SH2')}/runs`, { batch_size: 10 })).status, 403);
+  // A run looks for 10–20 companies (08.12.2026).
+  assert.equal((await call('shir', 'POST', `/mandates/${mandateId('SH2')}/runs`, { batch_size: 9 })).data.error, 'batch_size must be >= 10');
   assert.equal((await call('shir', 'POST', `/mandates/${mandateId('SH2')}/runs`, { batch_size: 21 })).status, 400);
 });
 
 test('a run creates draft cards for the right owners and drops unverifiable or false-positive candidates', async () => {
-  const run = await call('shir', 'POST', `/mandates/${mandateId('SH2')}/runs`, { batch_size: 5 });
+  const run = await call('shir', 'POST', `/mandates/${mandateId('SH2')}/runs`, { batch_size: 10 });
   assert.equal(run.status, 201);
+  prompts.length = 0;
   assert.equal(await processNext(db, ai, TODAY), true);
   const done = (await call('shir', 'GET', `/research/runs/${run.data.id}`)).data;
   assert.equal(done.status, 'done', done.error);
-  assert.equal(done.candidates_found, 5);
+  // Three cards of the ten asked for, so the run searched three rounds: web, LinkedIn, web. This search names the same
+  // five companies every round; the run checks each once.
+  const searches = prompts.filter((prompt) => prompt.includes('call submit_candidates'));
+  assert.equal(searches.length, 3);
+  assert.match(searches[0], /^Find up to 10 Israeli companies/);
+  assert.match(searches[1], /^Find up to 7 Israeli companies/);
+  assert.match(searches[1], /This search round is on LinkedIn: put site:linkedin\.com in every search/);
+  assert.match(searches[1], /count back from today \(2026-/);
+  assert.doesNotMatch(searches[0], /site:linkedin\.com in every search/);
+  assert.match(searches[2], /This is search round 3 of this run/);
+  assert.match(searches[1], /Skip these companies, which YMT already has or this run already checked: [^\n]*Acme Two \(acmetwo\.example\)[^\n]*Invented Co \(inventedco\.example\)/);
+  assert.equal(prompts.filter((prompt) => prompt.includes('Classify the company')).length, 4, 'a company named again is not checked again');
+  assert.equal(done.candidates_found, 15);
   assert.equal(done.cards_created, 3); // Acme (SH2), Delta (manual), Metal Works (OM3)
   assert.equal(done.filtered, 2);      // homepage false positive + invented URL
+  assert.equal(done.duplicates, 10);   // rounds 2 and 3 named the same five companies again
   assert.ok(done.cost_usd > 0);
 
   const shirQueue = (await call('shir', 'GET', '/research/review')).data;
@@ -358,11 +374,11 @@ test('a run creates draft cards for the right owners and drops unverifiable or f
 });
 
 test('a second run skips known initiatives as duplicates', async () => {
-  await call('shir', 'POST', `/mandates/${mandateId('SH2')}/runs`, { batch_size: 5 });
+  await call('shir', 'POST', `/mandates/${mandateId('SH2')}/runs`, { batch_size: 10 });
   await processNext(db, ai, TODAY);
   const run = db.prepare('SELECT * FROM research_runs ORDER BY id DESC LIMIT 1').get();
   assert.equal(run.cards_created, 0);
-  assert.equal(run.duplicates, 3);
+  assert.equal(run.duplicates, 13); // Acme, Delta and Metal Works in round 1, then all five again in rounds 2 and 3
 });
 
 test('review decisions: reasons, verify task, accept makes the company visible, timing recorded', async () => {
@@ -419,14 +435,14 @@ test('metrics per mandate', async () => {
   const unassigned = metrics.rows.find((r) => r.mandate_id === null);
   assert.equal(unassigned.rejected, 1); // Delta: assigned to an owner without a mandate, then rejected
   assert.deepEqual(unassigned.reject_reasons, { wrong_market: 1 });
-  assert.equal(sh2.duplicates, 3);
+  assert.equal(sh2.duplicates, 23); // 10 + 13
   assert.equal(sh2.runs, 2);
 });
 
 test('budget cap pauses a run and a higher cap releases it', async () => {
   const spent = db.prepare('SELECT SUM(cost_usd) AS total FROM ai_usage').get().total;
   db.prepare("UPDATE settings SET value = ? WHERE key = 'ai_monthly_cap_usd'").run(String(spent + 0.05));
-  const blocked = await call('shir', 'POST', `/mandates/${mandateId('SH1')}/runs`, { batch_size: 2 });
+  const blocked = await call('shir', 'POST', `/mandates/${mandateId('SH1')}/runs`, { batch_size: 10 });
   assert.equal(blocked.status, 201); // there is still room for a call, but not for this run's estimate
   await processNext(db, ai, TODAY);
   assert.equal(db.prepare('SELECT status FROM research_runs WHERE id = ?').get(blocked.data.id).status, 'waiting_budget');
@@ -484,10 +500,10 @@ test('watch lists: import with duplicates, runs check listed companies only, rot
 
   const empty = await call('shir', 'POST', '/watch-lists', { name: 'Empty', entries: [{ name: 'Only Co' }] });
   db.prepare('DELETE FROM watch_list_entries WHERE list_id = ?').run(empty.data.id);
-  assert.equal((await call('shir', 'POST', `/mandates/${mandateId('SH1')}/runs`, { batch_size: 2, watch_list_id: empty.data.id })).data.error, 'This watch list has no companies yet');
+  assert.equal((await call('shir', 'POST', `/mandates/${mandateId('SH1')}/runs`, { batch_size: 10, watch_list_id: empty.data.id })).data.error, 'This watch list has no companies yet');
 
   while (await processNext(db, ai, TODAY)) { /* finish runs queued by earlier tests */ }
-  const run = await call('shir', 'POST', `/mandates/${mandateId('SH1')}/runs`, { batch_size: 2, watch_list_id: listId });
+  const run = await call('shir', 'POST', `/mandates/${mandateId('SH1')}/runs`, { batch_size: 10, watch_list_id: listId });
   assert.equal(run.status, 201);
   prompts.length = 0;
   await processNext(db, ai, TODAY);

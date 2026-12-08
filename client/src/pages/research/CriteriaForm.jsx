@@ -5,6 +5,8 @@
 // The needs and sectors lists also hold the team's own entries (criteria_options), added and edited from the form; a
 // ticked one is saved by its name in extra_needs / extra_sectors, next to anything written in the box below the list.
 // A new agent can be filled from the Excel template (docs/agent-template.xlsx); the team checks the form, then saves.
+// 08.12.2026: every length limit (shared/criteriaLimits.js) is checked here, next to the field and in Hebrew, before
+// anything is sent; long texts show how much room is left.
 
 import { useEffect, useState } from 'react';
 import { Download, Eye, Pencil } from 'lucide-react';
@@ -19,6 +21,7 @@ import { applyAgentSheet } from './agentSheetImport.js';
 import { readRows } from '../../lib/spreadsheet.js';
 import { FieldRow, FieldInput } from '../../components/EntityForm.jsx';
 import { NEED_TYPES, SECTORS } from '../../../../shared/enums.js';
+import { CRITERIA_LIMITS } from '../../../../shared/criteriaLimits.js';
 
 const LIST_FIELDS = ['target_countries', 'false_positives', 'search_terms', 'exclusions', 'extra_needs', 'extra_sectors'];
 const NUMBER_FIELDS = ['employees_min', 'employees_max', 'revenue_min_usd', 'revenue_max_usd', 'revenue_floor_usd'];
@@ -179,11 +182,51 @@ function PromptPreview({ payload, onClose }) {
 }
 
 /** @param {{ mode: 'create' | 'version', initial: object, onSubmit: (payload: object) => Promise<void>, onCancel: () => void }} props */
+/**
+ * The first limit each field breaks, or none: { field: { problem, line?, count, max } }. Lists are checked on the box's
+ * own lines (so the message names the line the team sees); the ticked own entries count as lines too.
+ */
+function limitProblems(state, payload) {
+  const problems = {};
+  for (const [field, limit] of Object.entries(CRITERIA_LIMITS)) {
+    if (!(field in payload)) continue; // a field this form does not send: code and name when editing, the change note when creating
+    if (limit.max !== undefined) {
+      const count = payload[field].trim().length;
+      if (count > limit.max) problems[field] = { problem: 'tooLong', count, max: limit.max };
+      continue;
+    }
+    const lines = state[field].split('\n');
+    const longLine = lines.findIndex((line) => line.trim().length > limit.itemMax);
+    if (longLine !== -1) problems[field] = { problem: 'lineTooLong', line: longLine + 1, count: lines[longLine].trim().length, max: limit.itemMax };
+    else if (payload[field].length > limit.maxItems) problems[field] = { problem: 'tooManyLines', count: payload[field].length, max: limit.maxItems };
+  }
+  return problems;
+}
+
+// Texts this long show a running count under the field.
+const COUNTER_FROM = 1000;
+
 export function CriteriaForm({ mode, initial, onSubmit, onCancel }) {
   const { t, language } = useI18n();
   const services = useLoad('/services');
   const [state, setState] = useState(() => toState(initial));
   const submit = useAction(async () => onSubmit(toPayload(state, mode)));
+  const problems = limitProblems(state, toPayload(state, mode));
+  const problemFields = Object.keys(problems);
+  const [triedToSave, setTriedToSave] = useState(false);
+  const problemText = (name) => {
+    if (!(name in problems)) return undefined;
+    const { problem, ...numbers } = problems[name];
+    return t(`criteria.limit.${problem}`, { ...numbers, count: numbers.count.toLocaleString(), max: numbers.max.toLocaleString() });
+  };
+  const save = () => {
+    if (problemFields.length === 0) {
+      submit.run();
+      return;
+    }
+    setTriedToSave(true);
+    document.getElementById(`criteria-${problemFields[0]}`).focus();
+  };
   const set = (field) => (value) => setState((previous) => ({ ...previous, [field]: value }));
   const [previewing, setPreviewing] = useState(false);
   const [editingServices, setEditingServices] = useState(false);
@@ -204,14 +247,23 @@ export function CriteriaForm({ mode, initial, onSubmit, onCancel }) {
     const { change_note: _note, ...payload } = toPayload(state, 'create');
     return { ...payload, code: payload.code || undefined, name: payload.name || undefined };
   };
-  const field = (name, type, { required = false, rows, help, wide = false } = {}) => (
-    <FieldRow field={{ name, label: t(`criteria.${name}`), required, help, wide, info: t(`criteria.info.${name}`) }} inputId={`criteria-${name}`} errorId={help ? `criteria-${name}-hint` : undefined}>
-      <FieldInput field={{ name, type, required, rows }} inputId={`criteria-${name}`} errorId={help ? `criteria-${name}-hint` : undefined} value={state[name]} onChange={set(name)} />
-    </FieldRow>
-  );
+  const counter = (name) => {
+    if (!(name in CRITERIA_LIMITS) || CRITERIA_LIMITS[name].max === undefined || CRITERIA_LIMITS[name].max < COUNTER_FROM) return null;
+    return t('criteria.limit.counter', { count: state[name].trim().length.toLocaleString(), max: CRITERIA_LIMITS[name].max.toLocaleString() });
+  };
+  const field = (name, type, { required = false, rows, help, wide = false } = {}) => {
+    const hint = [help, counter(name)].filter(Boolean).join(' · ') || undefined;
+    const error = problemText(name);
+    const errorId = hint || error ? `criteria-${name}-hint` : undefined;
+    return (
+      <FieldRow field={{ name, label: t(`criteria.${name}`), required, help: hint, wide, info: t(`criteria.info.${name}`) }} inputId={`criteria-${name}`} errorId={errorId} error={error}>
+        <FieldInput field={{ name, type, required, rows }} inputId={`criteria-${name}`} errorId={errorId} invalid={error !== undefined} value={state[name]} onChange={set(name)} />
+      </FieldRow>
+    );
+  };
   return (
     <>
-    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); submit.run(); }}>
+    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {mode === 'create' && (
           <SheetLoader
@@ -277,6 +329,7 @@ export function CriteriaForm({ mode, initial, onSubmit, onCancel }) {
         </Section>
         {mode === 'version' && field('change_note', 'textarea', { required: true, rows: 2, wide: true, help: t('criteria.changeNoteHelp') })}
       </div>
+      {triedToSave && problemFields.length > 0 && <ErrorBox message={t('criteria.limit.fixFirst', { count: problemFields.length })} />}
       {submit.error && <ErrorBox message={submit.error} />}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" loading={submit.busy}>{mode === 'create' ? t('research.createMandate') : t('research.saveVersion')}</Button>

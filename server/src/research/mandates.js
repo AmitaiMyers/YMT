@@ -2,6 +2,7 @@
 
 import { insert, update, findById, transaction } from '../db.js';
 import { DEFAULT_MANDATES } from './defaultMandates.js';
+import { MIN_RUN_BATCH } from '../constants.js';
 
 const JSON_FIELDS = ['target_countries', 'need_types', 'false_positives', 'sectors', 'search_terms', 'exclusions', 'service_codes', 'extra_needs', 'extra_sectors'];
 export const CRITERIA_FIELDS = [...JSON_FIELDS, 'accept_rule', 'employees_min', 'employees_max', 'revenue_min_usd', 'revenue_max_usd',
@@ -53,7 +54,7 @@ const SPEC_SCHEDULE = 'weekly';
 const SPEC_NOTE = 'Lead-finding agent specification of 22.11.2026';
 
 /** Create a mandate with version 1 (paused until it has an owner). Returns the mandate id. */
-export function createMandate(db, { code, name, owner_id = null, schedule = 'off', schedule_weekday = 0, default_batch = 5, freshness_days = 183 }, criteria, userId) {
+export function createMandate(db, { code, name, owner_id = null, schedule = 'off', schedule_weekday = 0, default_batch = MIN_RUN_BATCH, freshness_days = 183 }, criteria, userId) {
   return transaction(db, () => {
     const id = insert(db, 'mandates', { code, name, owner_id, status: 'paused', schedule, schedule_weekday, default_batch, freshness_days });
     createVersion(db, id, criteria, { userId, changeNote: 'Initial version' });

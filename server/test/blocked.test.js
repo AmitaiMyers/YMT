@@ -117,7 +117,7 @@ test('the agents are told to skip blocked companies and drop any they still repo
   assert.equal((await call('shir', 'POST', '/blocked-companies', { name: 'Blocked Co', website: 'not a site' })).status, 400);
   const sh1 = db.prepare("SELECT id FROM mandates WHERE code = 'SH1'").get().id;
   assert.equal((await call('tom', 'PATCH', `/mandates/${sh1}`, { owner_id: shir, status: 'active' })).status, 200);
-  const run = await call('shir', 'POST', `/mandates/${sh1}/runs`, { batch_size: 1 });
+  const run = await call('shir', 'POST', `/mandates/${sh1}/runs`, { batch_size: 10 });
   assert.equal(run.status, 201, run.data.error);
   while (await processNext(db, ai, NOW)) { /* the run */ }
   assert.equal(db.prepare('SELECT status FROM research_runs WHERE id = ?').get(run.data.id).status, 'done');

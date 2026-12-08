@@ -140,11 +140,39 @@ const CANDIDATE_SCHEMA = {
   additionalProperties: false,
 };
 
+// The search rounds of an open search (08.12.2026): the web, LinkedIn, then the web again with other searches – until the
+// run has its companies (research/runner.js executeRun). A watch-list check and a card's new search are one web round.
+// LinkedIn is searched through the search engine only (public posts, articles, job ads): no login, no LinkedIn account.
+export const SEARCH_ROUNDS = ['web', 'linkedin', 'web'];
+
+/** How one round searches. `round` counts from 1; later rounds also skip every company the run already checked. */
+function roundGuidance(focus, round, today) {
+  if (focus === 'linkedin') {
+    return [
+      'This search round is on LinkedIn: put site:linkedin.com in every search, for example site:linkedin.com/posts,',
+      'site:linkedin.com/pulse or site:linkedin.com/jobs/view together with the helpful search terms, in English and in Hebrew.',
+      'Good evidence there: a company post or article that states the plan, or a job ad that shows it (for example a business',
+      'development role for the target country). Use the LinkedIn page itself as the source. LinkedIn shows dates such as "2w" or',
+      `"3mo": count back from today (${today}) to a date (YYYY-MM-DD); skip a page that shows no date.`,
+    ];
+  }
+  return [
+    'Search widely before answering: run several different searches using the helpful search terms, in English and in Hebrew,',
+    'including Israeli business news (Globes, Calcalist, TheMarker), the target market\'s business press and trade-show exhibitor lists.',
+    'Public LinkedIn pages that the search shows (company posts, articles, job ads) may be sources too.',
+    ...(round > 1 ? [`This is search round ${round} of this run: search differently from the earlier rounds – other search terms and phrasings, other sources.`] : []),
+  ];
+}
+
 /**
- * Open search: find Israeli companies with a matching initiative, skipping companies YMT already has.
+ * Open search: find Israeli companies with a matching initiative, skipping companies YMT already has (and, from the
+ * second round on, those the run already checked – they are in `knownCompanies` too).
  * Watch-list search (`watchCompanies` given): check only those listed companies for a matching initiative.
  */
-export function discoverRequest({ mandate, version, batchSize, knownCompanies, publishedAfter, watchCompanies = null }) {
+export function discoverRequest({ mandate, version, batchSize, knownCompanies, publishedAfter, today, watchCompanies = null, round = 1 }) {
+  if (!DATE_RE.test(today)) throw new Error(`today must be a date YYYY-MM-DD, got ${today}`);
+  if (!Number.isInteger(round) || round < 1 || round > SEARCH_ROUNDS.length) throw new Error(`round must be 1–${SEARCH_ROUNDS.length}, got ${round}`);
+  const focus = watchCompanies ? 'web' : SEARCH_ROUNDS[round - 1];
   const scope = watchCompanies
     ? [
       `Check each of these ${watchCompanies.length} Israeli companies from YMT's watch list for a public, dated business initiative`,
@@ -162,11 +190,10 @@ export function discoverRequest({ mandate, version, batchSize, knownCompanies, p
       '',
       describeVersion(mandate, version),
       '',
-      `Only use sources published on or after ${publishedAfter}. Each candidate needs one source page that states the initiative,`,
-      'with its publication date. Job postings count when the page shows the posting date. Do not use LinkedIn pages.',
-      'Search widely before answering: run several different searches using the helpful search terms, in English and in Hebrew,',
-      'including Israeli business news (Globes, Calcalist, TheMarker), the target market\'s business press and trade-show exhibitor lists.',
-      ...(watchCompanies ? [] : [`Skip these companies, which YMT already has: ${knownCompanies.length ? knownCompanies.join('; ') : 'none'}.`]),
+      `Today is ${today}. Only use sources published on or after ${publishedAfter}. Each candidate needs one source page that states`,
+      'the initiative, with its publication date. Job postings count when the page shows the posting date.',
+      ...roundGuidance(focus, round, today),
+      ...(watchCompanies ? [] : [`Skip these companies, which YMT already has${round > 1 ? ' or this run already checked' : ''}: ${knownCompanies.length ? knownCompanies.join('; ') : 'none'}.`]),
       'Quote the sentence that states the initiative, and sum up the need in one short sentence (business_need, at most 300 characters).',
       'When done, call submit_candidates (an empty list is a valid answer).',
     ].join('\n'),
@@ -499,7 +526,8 @@ export function contactsRequest({ company, opportunity, proposedService, keyword
       'press releases and business news. For each person give the full name, job title and the sentence from the source that names',
       'them in that role. Give a business email only if the source page publishes it, and a LinkedIn profile link only if it appeared',
       'in your search results; otherwise leave them empty. Never give personal phone numbers, home addresses or personal email.',
-      'Do not open LinkedIn pages.',
+      'You may also search LinkedIn through the search engine (site:linkedin.com/in with the company name and the role): a result',
+      'that shows the person\'s current title at this company can be the source, with its profile link.',
       '',
       'Also give the company\'s general ways in (company_routes), so YMT can always reach it: open the company\'s contact page and give',
       'the general or sales email and the switchboard phone it publishes, with the line that shows them and that page\'s link; the',
